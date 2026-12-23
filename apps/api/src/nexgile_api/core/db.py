@@ -170,35 +170,36 @@ def _check_write_object_scope(obj: Any, ctx: ExecutionContext) -> None:
         return
 
     table_name = getattr(obj, "__tablename__", "")
+    raw: Any = obj
     if table_name == "households":
-        if obj.id not in ctx.authorized_household_ids:
+        if raw.id not in ctx.authorized_household_ids:
             raise PermissionDeniedError("Cross-household write denied")
     elif table_name in {"household_memberships", "household_advisor_assignments"}:
-        if obj.household_id not in ctx.authorized_household_ids:
+        if raw.household_id not in ctx.authorized_household_ids:
             raise PermissionDeniedError("Cross-household write denied")
     elif table_name == "plans":
-        if obj.id not in ctx.authorized_plan_ids:
+        if raw.id not in ctx.authorized_plan_ids:
             raise PermissionDeniedError("Cross-plan write denied")
     elif table_name in {"plan_advisor_assignments", "plan_sponsor_roles"}:
-        if obj.plan_id not in ctx.authorized_plan_ids:
+        if raw.plan_id not in ctx.authorized_plan_ids:
             raise PermissionDeniedError("Cross-plan write denied")
     elif table_name == "participants":
         if (
-            obj.plan_id not in ctx.authorized_plan_ids
-            and obj.id not in ctx.authorized_participant_ids
+            raw.plan_id not in ctx.authorized_plan_ids
+            and raw.id not in ctx.authorized_participant_ids
         ):
             raise PermissionDeniedError("Cross-plan/participant write denied")
     elif table_name in {"approvals", "audit_events"}:
-        hh_ok = obj.household_id is not None and obj.household_id in ctx.authorized_household_ids
-        plan_ok = obj.plan_id is not None and obj.plan_id in ctx.authorized_plan_ids
+        hh_ok = raw.household_id is not None and raw.household_id in ctx.authorized_household_ids
+        plan_ok = raw.plan_id is not None and raw.plan_id in ctx.authorized_plan_ids
         part_ok = (
-            obj.participant_id is not None and obj.participant_id in ctx.authorized_participant_ids
+            raw.participant_id is not None and raw.participant_id in ctx.authorized_participant_ids
         )
         if not (hh_ok or plan_ok or part_ok):
             raise PermissionDeniedError("Write outside authorized household/plan/participant scope")
     elif table_name == "document_objects":
-        hh_ok = obj.household_id is not None and obj.household_id in ctx.authorized_household_ids
-        plan_ok = obj.plan_id is not None and obj.plan_id in ctx.authorized_plan_ids
+        hh_ok = raw.household_id is not None and raw.household_id in ctx.authorized_household_ids
+        plan_ok = raw.plan_id is not None and raw.plan_id in ctx.authorized_plan_ids
         if not (hh_ok or plan_ok):
             raise PermissionDeniedError("Document write outside authorized household/plan scope")
 

@@ -534,8 +534,8 @@ async def test_sqlite_pragmas_busy_timeout_and_foreign_keys(
     """Confirm busy_timeout=5000 and foreign_keys=1 are set on every SQLite connection."""
     engine, _ = db_env
     async with engine.connect() as conn:
-        fk = (await conn.execute(text("PRAGMA foreign_keys"))).scalar_one()
-        bt = (await conn.execute(text("PRAGMA busy_timeout"))).scalar_one()
+        fk: int = (await conn.execute(text("PRAGMA foreign_keys"))).scalar_one()
+        bt: int = (await conn.execute(text("PRAGMA busy_timeout"))).scalar_one()
         assert fk == 1
         assert bt == 5000
 
