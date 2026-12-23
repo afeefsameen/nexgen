@@ -58,18 +58,16 @@ export function AppShell({
   }, [dark]);
 
   return (
-    <div className="flex min-h-screen bg-[#F4F6F5] text-[#111827] dark:bg-[#0B1220] dark:text-[#F3F6F8]">
-      {/* Left Deep-Forest Sidebar */}
+    <div className="flex min-h-screen bg-[#F5F6FA] text-[#111827] dark:bg-[#0B1220] dark:text-[#F3F6F8]">
+      {/* Deep Midnight-Indigo Sidebar */}
       <aside
         className={`${
           mobileOpen ? "fixed inset-y-0 left-0 z-40 flex" : "hidden lg:flex"
-        } w-64 shrink-0 flex-col justify-between bg-[#0B3B31] px-4 py-6 text-white`}
+        } w-60 shrink-0 flex-col justify-between bg-[#131147] px-3.5 py-6 text-white`}
       >
         <div>
-          <div className="flex items-center justify-between px-2">
-            <span className="text-lg font-semibold tracking-tight text-white">
-              Nexgile WealthAgent
-            </span>
+          <div className="flex items-center justify-between px-3">
+            <span className="text-xl font-semibold tracking-tight text-white">WealthAgent</span>
             <button
               type="button"
               aria-label="Close navigation"
@@ -91,9 +89,9 @@ export function AppShell({
                     onNavigate(item.id);
                     setMobileOpen(false);
                   }}
-                  className={`block w-full rounded-lg px-3.5 py-2.5 text-left text-sm transition ${
+                  className={`block w-full rounded-xl px-3.5 py-2.5 text-left text-sm transition ${
                     active
-                      ? "bg-[#1A5246] font-medium text-white"
+                      ? "bg-[#5B4CE6] font-medium text-white shadow-xs"
                       : "text-white/75 hover:bg-white/10 hover:text-white"
                   }`}
                 >
@@ -117,7 +115,7 @@ export function AppShell({
                 aria-label="Switch workspace"
                 value={user.active_user_group}
                 onChange={(e) => onSwitchWorkspace(e.target.value as UserGroup)}
-                className="w-full rounded-md border border-white/20 bg-[#14473C] px-2 py-1.5 text-xs text-white outline-none"
+                className="w-full rounded-lg border border-white/20 bg-[#1D1963] px-2 py-1.5 text-xs text-white outline-none"
               >
                 {user.available_user_groups.map((g) => (
                   <option key={g} value={g}>
@@ -152,7 +150,6 @@ export function AppShell({
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Mobile menu trigger + Top Search/Action bar */}
         <div className="mx-auto w-full max-w-6xl px-5 pt-6 sm:px-8">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div className="flex items-center gap-3">
@@ -169,18 +166,18 @@ export function AppShell({
 
             <div className="flex items-center gap-3">
               <div className="relative flex-1 sm:w-64">
-                <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+                <Search className="pointer-events-none absolute top-2.5 left-3.5 h-4 w-4 text-slate-400" />
                 <input
                   value={searchQuery ?? ""}
                   onChange={(e) => onSearchChange?.(e.target.value)}
                   placeholder="Search accounts, goals, documents"
-                  className="w-full rounded-lg border border-slate-200 bg-white py-2 pr-3 pl-9 text-sm text-slate-800 placeholder:text-slate-400 outline-none focus:border-[#0B3B31] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  className="w-full rounded-full border border-slate-200 bg-white py-2 pr-4 pl-9 text-sm text-slate-800 placeholder:text-slate-400 outline-none focus:border-[#5B4CE6] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 />
               </div>
               <button
                 type="button"
                 onClick={() => onNavigate("messages")}
-                className="shrink-0 rounded-lg bg-[#0F5C4D] px-4 py-2 text-sm font-medium text-white shadow-2xs transition hover:bg-[#0B493D]"
+                className="shrink-0 rounded-full bg-[#5B4CE6] px-5 py-2 text-sm font-medium text-white shadow-xs transition hover:bg-[#4b3cd4]"
               >
                 Message advisor
               </button>

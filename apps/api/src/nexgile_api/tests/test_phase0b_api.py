@@ -138,3 +138,21 @@ async def test_approvals_self_approval_forbidden_via_api(api_client: AsyncClient
     )
     assert ok_dec.status_code == 200
     assert ok_dec.json()["status"] == "approved"
+
+
+async def test_mock_oidc_token_rejected_outside_development(
+    api_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Server must reject any mock: token when app_env != 'development'."""
+    from nexgile_api.core.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "app_env", "production")
+
+    res = await api_client.post(
+        "/api/v1/auth/login",
+        json={"firm_slug": "alpha-wealth", "oidc_code": "mock:client@alpha.test:mfa"},
+    )
+    assert res.status_code == 403
+    assert "disabled outside development" in res.json()["detail"]

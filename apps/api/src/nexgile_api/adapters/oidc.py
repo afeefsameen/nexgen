@@ -1,7 +1,10 @@
-"""OIDC adapter interface and Phase 0 mock stub."""
+"""OIDC adapter interface and development-only mock stub."""
 
 from dataclasses import dataclass
 from typing import Protocol
+
+from nexgile_api.core.config import get_settings
+from nexgile_api.core.errors import PermissionDeniedError
 
 
 @dataclass(frozen=True)
@@ -23,12 +26,20 @@ class OIDCAdapter(Protocol):
 
 
 class MockOIDCAdapter:
-    """Local development OIDC stub (Phase 0B wires full login flow)."""
+    """Development-only OIDC stub; rejects mock: tokens outside development."""
 
     def verify_code(self, code: str) -> OIDCIdentity:
-        # Format: "mock:<email>" or "mock:<email>:mfa"
+        settings = get_settings()
+        if code.startswith("mock:") and (
+            settings.app_env != "development" or settings.oidc_mode != "mock"
+        ):
+            raise PermissionDeniedError("Mock OIDC tokens are disabled outside development")
+
+        if not code.startswith("mock:"):
+            raise PermissionDeniedError("External OIDC provider not configured for this build")
+
         parts = code.split(":")
-        email = parts[1] if len(parts) > 1 else "client@example.test"
+        email = parts[1] if len(parts) > 1 and parts[1] else "client@alpha.test"
         mfa_verified = len(parts) > 2 and parts[2] == "mfa"
         return OIDCIdentity(
             issuer="https://mock-oidc.nexgile.local",

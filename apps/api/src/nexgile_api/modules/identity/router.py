@@ -39,11 +39,19 @@ async def login(
     """Authenticate via verified OIDC token (email/issuer/subject never from body)."""
     oidc_identity = oidc_adapter.verify_code(payload.oidc_code)
     lookup = await repo.lookup_user_for_login(
-        firm_slug=payload.firm_slug,
+        firm_slug=payload.firm_slug.strip(),
         verified_email=oidc_identity.email,
     )
-    if lookup is None or not lookup.is_active:
-        raise HTTPException(status_code=401, detail="Invalid credentials or firm membership")
+    if lookup is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Firm ID or user not found. Check your welcome email or ask your advisor.",
+        )
+    if not lookup.is_active:
+        raise HTTPException(
+            status_code=403,
+            detail="This account is locked or deactivated. Contact your firm administrator.",
+        )
 
     scopes = await repo.resolve_user_scopes(
         firm_id=lookup.firm_id,
