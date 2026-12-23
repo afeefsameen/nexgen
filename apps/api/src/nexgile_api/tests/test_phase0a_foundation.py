@@ -12,13 +12,18 @@ from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import insert, select, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from nexgile_api.adapters.notifications import LogEmailAdapter, LogSMSAdapter
 from nexgile_api.adapters.storage import LocalStorageAdapter
 from nexgile_api.core.cache import InMemoryCache, InMemoryRateLimiter
 from nexgile_api.core.context import context_scope
-from nexgile_api.core.db import Base, NexgileAsyncSession, create_engine_and_sessionmaker
+from nexgile_api.core.db import (
+    Base,
+    NexgileAsyncSession,
+    create_engine_and_sessionmaker,
+    mark_interrupted_jobs,
+)
 from nexgile_api.core.decimal_utils import MoneyDecimal
 from nexgile_api.core.errors import PermissionDeniedError, TenantContextError, ValidationError
 from nexgile_api.core.repository import ScopedRepository
@@ -37,7 +42,6 @@ from nexgile_api.modules.identity.models import Firm, User, UserRole
 from nexgile_api.modules.jobs.service import (
     enqueue_job,
     execute_job,
-    mark_interrupted_jobs,
     register_job_handler,
 )
 from nexgile_api.modules.plans.models import Participant, Plan, PlanSponsorRole
@@ -116,7 +120,7 @@ async def _seed_two_firms(engine: AsyncEngine) -> dict[str, Any]:
 
 
 async def test_reused_session_without_context_fails_closed(
-    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+    db_env: tuple[AsyncEngine, async_sessionmaker[NexgileAsyncSession]],
 ) -> None:
     """A pooled/reused session without firm_id context must fail closed."""
     engine, factory = db_env
@@ -128,7 +132,7 @@ async def test_reused_session_without_context_fails_closed(
 
 
 async def test_cross_firm_isolation(
-    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+    db_env: tuple[AsyncEngine, async_sessionmaker[NexgileAsyncSession]],
 ) -> None:
     """Firm B context cannot see Firm A rows."""
     engine, factory = db_env
@@ -146,7 +150,7 @@ async def test_cross_firm_isolation(
 
 
 async def test_composite_fk_blocks_cross_firm_reference(
-    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+    db_env: tuple[AsyncEngine, async_sessionmaker[NexgileAsyncSession]],
 ) -> None:
     """Composite FK (firm_id, user_id) prevents referencing another firm's user."""
     engine, _ = db_env
@@ -169,7 +173,7 @@ async def test_composite_fk_blocks_cross_firm_reference(
 
 
 async def test_sqlite_triggers_self_approval_and_immutable_requester(
-    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+    db_env: tuple[AsyncEngine, async_sessionmaker[NexgileAsyncSession]],
 ) -> None:
     """SQLite triggers block self-approval and requester_id mutation."""
     engine, _ = db_env
@@ -220,7 +224,7 @@ async def test_sqlite_triggers_self_approval_and_immutable_requester(
 
 
 async def test_participant_aggregation_defaults_false_and_plan_scopes(
-    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+    db_env: tuple[AsyncEngine, async_sessionmaker[NexgileAsyncSession]],
 ) -> None:
     """Participant household aggregation defaults False; small-group aggregates suppressed."""
     engine, factory = db_env
@@ -319,7 +323,7 @@ async def test_participant_aggregation_defaults_false_and_plan_scopes(
 
 
 async def test_local_storage_versioning_and_permission_check(
-    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+    db_env: tuple[AsyncEngine, async_sessionmaker[NexgileAsyncSession]],
     tmp_path: Path,
 ) -> None:
     """Documents store versions outside web root and check permissions on every download."""
@@ -389,7 +393,7 @@ async def test_local_storage_versioning_and_permission_check(
 
 
 async def test_background_jobs_context_failure_and_retry(
-    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+    db_env: tuple[AsyncEngine, async_sessionmaker[NexgileAsyncSession]],
 ) -> None:
     """SQLite background jobs preserve firm/user context, record failures, and support retry."""
     engine, factory = db_env

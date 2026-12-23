@@ -1,12 +1,9 @@
-"""SQLite-backed background job service with context propagation and retry support."""
+"""SQLite-backed background job service using ScopedRepository."""
 
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
-
-from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncEngine
 
 from nexgile_api.core.context import context_scope, get_context
 from nexgile_api.core.errors import NotFoundError, TenantContextError, ValidationError
@@ -52,14 +49,7 @@ async def execute_job(repo: ScopedRepository, *, job_id: UUID) -> BackgroundJob:
     if ctx.firm_id is None:
         raise TenantContextError("execute_job requires firm_id in ExecutionContext")
 
-    job: BackgroundJob | None = (
-        await repo.execute(
-            select(BackgroundJob).where(
-                BackgroundJob.firm_id == ctx.firm_id,
-                BackgroundJob.id == job_id,
-            )
-        )
-    ).scalar_one_or_none()
+    job = await repo.get(BackgroundJob, job_id)
     if job is None:
         raise NotFoundError(f"Job {job_id} not found")
 
@@ -67,11 +57,13 @@ async def execute_job(repo: ScopedRepository, *, job_id: UUID) -> BackgroundJob:
     if handler is None:
         raise ValidationError(f"No handler registered for job_type={job.job_type}")
 
-    job.status = "running"
-    job.attempts += 1
-    job.started_at = datetime.now(UTC)
-    job.error_message = None
-    await repo.flush()
+    await repo.update(
+        job,
+        status="running",
+        attempts=job.attempts + 1,
+        started_at=datetime.now(UTC),
+        error_message=None,
+    )
 
     try:
         with context_scope(
@@ -81,26 +73,13 @@ async def execute_job(repo: ScopedRepository, *, job_id: UUID) -> BackgroundJob:
             request_id=f"job:{job.id}",
         ):
             await handler(repo, job.payload)
-        job.status = "completed"
-        job.finished_at = datetime.now(UTC)
+        await repo.update(job, status="completed", finished_at=datetime.now(UTC))
     except Exception as exc:
-        job.status = "failed"
-        job.error_message = str(exc)[:2000]
-        job.finished_at = datetime.now(UTC)
-
-    await repo.flush()
-    return job
-
-
-async def mark_interrupted_jobs(engine: AsyncEngine) -> int:
-    """On API startup, mark any orphaned 'running' jobs as 'interrupted' for retry."""
-    async with engine.begin() as conn:
-        result = await conn.execute(
-            text(
-                "UPDATE background_jobs "
-                "SET status = 'interrupted', "
-                "error_message = 'Process restarted while job was running' "
-                "WHERE status = 'running'"
-            )
+        await repo.update(
+            job,
+            status="failed",
+            error_message=str(exc)[:2000],
+            finished_at=datetime.now(UTC),
         )
-        return int(result.rowcount or 0)
+
+    return job

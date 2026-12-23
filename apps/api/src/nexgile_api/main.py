@@ -9,8 +9,7 @@ from fastapi.responses import JSONResponse
 
 from nexgile_api.core.cache import InMemoryRateLimiter
 from nexgile_api.core.config import get_settings
-from nexgile_api.core.db import get_engine
-from nexgile_api.modules.jobs.service import mark_interrupted_jobs
+from nexgile_api.core.db import get_engine, mark_interrupted_jobs
 
 settings = get_settings()
 rate_limiter = InMemoryRateLimiter(

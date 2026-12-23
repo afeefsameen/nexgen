@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import delete, insert, select, text, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from nexgile_api.core.context import context_scope
 from nexgile_api.core.db import Base, NexgileAsyncSession, create_engine_and_sessionmaker
@@ -530,7 +530,7 @@ async def _seed_raw(engine: AsyncEngine) -> dict[str, Any]:
 
 
 async def test_sqlite_pragmas_busy_timeout_and_foreign_keys(
-    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+    db_env: tuple[AsyncEngine, async_sessionmaker[NexgileAsyncSession]],
 ) -> None:
     """Confirm busy_timeout=5000 and foreign_keys=1 are set on every SQLite connection."""
     engine, _ = db_env
@@ -542,7 +542,7 @@ async def test_sqlite_pragmas_busy_timeout_and_foreign_keys(
 
 
 async def test_audit_events_update_and_delete_blocked_by_triggers(
-    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+    db_env: tuple[AsyncEngine, async_sessionmaker[NexgileAsyncSession]],
 ) -> None:
     """SQLite triggers block UPDATE and DELETE on audit_events."""
     engine, _ = db_env
@@ -562,7 +562,7 @@ async def test_audit_events_update_and_delete_blocked_by_triggers(
 
 
 async def test_reads_session_get_bulk_and_raw_sql_for_all_models(
-    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+    db_env: tuple[AsyncEngine, async_sessionmaker[NexgileAsyncSession]],
 ) -> None:
     """Verify firm/household/plan scoping on select, session.get, bulk writes, raw SQL."""
     engine, factory = db_env
@@ -630,21 +630,21 @@ async def test_reads_session_get_bulk_and_raw_sql_for_all_models(
             assert len((await session.execute(select(DocumentVersion))).scalars().all()) == 1
             assert len((await session.execute(select(BackgroundJob))).scalars().all()) == 1
 
-            # Bulk UPDATE/DELETE cannot touch Firm B or unauthorized Household/Plan rows
-            res_upd = await session.execute(
-                update(Household).where(Household.id == data["hh_a2"]).values(tier="tampered")
-            )
-            assert getattr(res_upd, "rowcount", None) == 0
-            res_del_hh = await session.execute(
-                delete(Household).where(Household.id == data["hh_a2"])
-            )
-            assert getattr(res_del_hh, "rowcount", None) == 0
-            with pytest.raises(PermissionDeniedError):
+            # Bulk UPDATE/DELETE are unconditionally prohibited by session hooks
+            with pytest.raises(PermissionDeniedError, match="Bulk insert/update/delete"):
+                await session.execute(
+                    update(Household).where(Household.id == data["hh_a2"]).values(tier="tampered")
+                )
+            with pytest.raises(PermissionDeniedError, match="Bulk insert/update/delete"):
+                await session.execute(
+                    delete(Household).where(Household.id == data["hh_a2"])
+                )
+            with pytest.raises(PermissionDeniedError, match="Bulk insert/update/delete"):
                 await session.execute(delete(Plan).where(Plan.id == data["plan_b1"]))
 
 
 async def test_writes_blocked_across_firms_households_and_plans(
-    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+    db_env: tuple[AsyncEngine, async_sessionmaker[NexgileAsyncSession]],
 ) -> None:
     """Verify ORM inserts are blocked by central before_flush for cross-firm/household/plan."""
     engine, factory = db_env
@@ -695,7 +695,7 @@ async def test_writes_blocked_across_firms_households_and_plans(
 
 
 async def test_preauth_narrow_lookups(
-    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+    db_env: tuple[AsyncEngine, async_sessionmaker[NexgileAsyncSession]],
 ) -> None:
     """Verify narrow pre-auth functions resolve firm_id/user_id without exposing other firms."""
     engine, factory = db_env

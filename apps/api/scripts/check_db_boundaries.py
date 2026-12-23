@@ -1,4 +1,4 @@
-"""CI boundary check: forbid raw AsyncSession, connection(), __table__, and insert/update/delete."""
+"""CI boundary check: forbid sqlalchemy query/session APIs and raw session access in modules."""
 
 from __future__ import annotations
 
@@ -7,8 +7,26 @@ from pathlib import Path
 import sys
 
 MODULES_DIR = Path(__file__).resolve().parents[1] / "src" / "nexgile_api" / "modules"
-FORBIDDEN_IMPORTS = {"AsyncSession", "NexgileAsyncSession", "insert", "update", "delete"}
-FORBIDDEN_ATTRS = {"connection", "__table__"}
+FORBIDDEN_IMPORTS = {
+    "AsyncSession",
+    "NexgileAsyncSession",
+    "Session",
+    "AsyncEngine",
+    "Engine",
+    "select",
+    "func",
+    "or_",
+    "and_",
+    "text",
+    "insert",
+    "update",
+    "delete",
+    "alias",
+    "aliased",
+    "subquery",
+    "scalar_subquery",
+}
+FORBIDDEN_ATTRS = {"connection", "__table__", "sync_session", "run_sync", "_session"}
 
 
 def check_file(path: Path) -> list[str]:
@@ -19,6 +37,8 @@ def check_file(path: Path) -> list[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
             for alias in node.names:
+                if alias.name == "text" and path.name == "models.py":
+                    continue
                 if alias.name in FORBIDDEN_IMPORTS:
                     errors.append(
                         f"{path}:{node.lineno}: forbidden import '{alias.name}' outside core"
@@ -42,7 +62,7 @@ def main() -> int:
             print(v, file=sys.stderr)
         return 1
 
-    print("DB boundary check passed: no raw AsyncSession, connection(), __table__, or DML in modules")
+    print("DB boundary check passed: no sqlalchemy query/session APIs in modules")
     return 0
 
 

@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from sqlalchemy.orm import aliased
 
 from nexgile_api.core.context import context_scope
 from nexgile_api.core.db import Base, NexgileAsyncSession, create_engine_and_sessionmaker
@@ -257,3 +258,80 @@ async def test_sessions_unreachable_by_non_auth_code(
             pytest.raises(PermissionDeniedError),
         ):
             await session.execute(select(AuthSession))
+
+
+async def test_subquery_rejected(
+    sec_env: tuple[AsyncEngine, async_sessionmaker[NexgileAsyncSession], dict[str, Any]],
+) -> None:
+    """Subqueries are rejected by session hooks."""
+    _, factory, data = sec_env
+    async with factory() as session:
+        subq = select(Household.id).subquery()
+        with (
+            context_scope(
+                firm_id=data["firm_a"],
+                user_id=data["u_a1"],
+                authorized_household_ids={data["hh_a1"]},
+            ),
+            pytest.raises(PermissionDeniedError, match="Subqueries are prohibited"),
+        ):
+            await session.execute(select(Household).where(Household.id.in_(select(subq.c.id))))
+
+
+async def test_table_alias_rejected(
+    sec_env: tuple[AsyncEngine, async_sessionmaker[NexgileAsyncSession], dict[str, Any]],
+) -> None:
+    """Table aliases are rejected by session hooks."""
+    _, factory, data = sec_env
+    async with factory() as session:
+        hh_alias = aliased(Household)
+        with (
+            context_scope(
+                firm_id=data["firm_a"],
+                user_id=data["u_a1"],
+                authorized_household_ids={data["hh_a1"]},
+            ),
+            pytest.raises(PermissionDeniedError, match="Table aliases are prohibited"),
+        ):
+            await session.execute(select(hh_alias))
+
+
+async def test_bulk_by_primary_key_rejected(
+    sec_env: tuple[AsyncEngine, async_sessionmaker[NexgileAsyncSession], dict[str, Any]],
+) -> None:
+    """Bulk update/delete even by primary key is rejected by session hooks."""
+    _, factory, data = sec_env
+    async with factory() as session:
+        with (
+            context_scope(
+                firm_id=data["firm_a"],
+                user_id=data["u_a1"],
+                authorized_household_ids={data["hh_a1"]},
+            ),
+            pytest.raises(PermissionDeniedError, match="Bulk insert/update/delete is prohibited"),
+        ):
+            await session.execute(
+                update(Household).where(Household.id == data["hh_a1"]).values(tier="vip")
+            )
+
+
+async def test_bulk_insert_mappings_rejected(
+    sec_env: tuple[AsyncEngine, async_sessionmaker[NexgileAsyncSession], dict[str, Any]],
+) -> None:
+    """run_sync / bulk_insert_mappings is blocked."""
+    _, factory, data = sec_env
+    async with factory() as session:
+        with (
+            context_scope(
+                firm_id=data["firm_a"],
+                user_id=data["u_a1"],
+                authorized_household_ids={data["hh_a1"]},
+            ),
+            pytest.raises(TenantContextError, match="run_sync"),
+        ):
+            await session.run_sync(
+                lambda s: s.bulk_insert_mappings(
+                    Household,
+                    [{"id": uuid4(), "firm_id": data["firm_b"], "name": "X", "tier": "hnw"}],
+                )
+            )

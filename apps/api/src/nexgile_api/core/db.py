@@ -1,4 +1,4 @@
-"""Async SQLite database engine, session factory, and central deny-by-default scoping."""
+"""Async SQLite database engine, session factory, and strict fail-closed session hooks."""
 
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -6,9 +6,12 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
+    Alias,
     Delete,
     Insert,
+    ScalarSelect,
     Select,
+    Subquery,
     Table,
     TextClause,
     Update,
@@ -16,6 +19,7 @@ from sqlalchemy import (
     event,
     inspect,
     or_,
+    text,
 )
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -24,12 +28,13 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, with_loader_criteria
+from sqlalchemy.orm.util import AliasedClass
 from sqlalchemy.sql import visitors
 
 from nexgile_api.core.config import get_settings
 from nexgile_api.core.context import ExecutionContext, get_context, is_in_preauth_lookup
 from nexgile_api.core.errors import PermissionDeniedError, TenantContextError
-from nexgile_api.core.policies import MODEL_POLICIES, ModelPolicy
+from nexgile_api.core.policies import MODEL_POLICIES
 
 
 class Base(DeclarativeBase):
@@ -43,11 +48,16 @@ class FirmScopedMixin:
 
 
 class NexgileAsyncSession(AsyncSession):
-    """AsyncSession subclass that blocks direct raw connection() access."""
+    """AsyncSession subclass blocking direct connection(), sync_session, and run_sync()."""
 
     async def connection(self, **kw: Any) -> Any:  # type: ignore[override]
         raise TenantContextError(
             "Direct session.connection() is prohibited; use ScopedRepository"
+        )
+
+    async def run_sync(self, fn: Any, *arg: Any, **kw: Any) -> Any:
+        raise TenantContextError(
+            "Direct session.run_sync() is prohibited; use ScopedRepository"
         )
 
 
@@ -70,7 +80,6 @@ def _role_allows(allowed_roles: frozenset[str], ctx: ExecutionContext) -> bool:
 
 
 def _extract_target_tables(statement: Any) -> set[Table]:
-    """Extract all SQLAlchemy Table nodes referenced by a statement."""
     tables: set[Table] = set()
     for node in visitors.iterate(statement):
         if isinstance(node, Table):
@@ -78,55 +87,21 @@ def _extract_target_tables(statement: Any) -> set[Table]:
     return tables
 
 
-def _is_raw_table_select(statement: Any) -> bool:
-    """Detect raw Table selects like select(Model.__table__) without ORM entity."""
-    if not isinstance(statement, Select):
-        return False
-    raw_cols = getattr(statement, "_raw_columns", ())
-    return any(isinstance(col, Table) for col in raw_cols)
+def _has_forbidden_construct(statement: Any, *, has_mappers: bool) -> str | None:
+    """Reject subqueries, table aliases, and raw Table column selects."""
+    if isinstance(statement, Select) and not has_mappers:
+        raw_cols = getattr(statement, "_raw_columns", ())
+        if any(isinstance(col, Table) for col in raw_cols):
+            return "Table-level select is prohibited; use ScopedRepository"
 
-
-def _apply_table_scope_criteria(
-    statement: Any,
-    table: Table,
-    policy: ModelPolicy,
-    ctx: ExecutionContext,
-) -> Any:
-    """Apply firm_id and relationship WHERE criteria directly to a Select/Update/Delete."""
-    firm_id = ctx.firm_id
-    if "firm_id" in table.c:
-        statement = statement.where(table.c.firm_id == firm_id)
-
-    if ctx.is_firm_wide_compliance:
-        return statement
-
-    hh_ids = tuple(ctx.authorized_household_ids)
-    plan_ids = tuple(ctx.authorized_plan_ids)
-    part_ids = tuple(ctx.authorized_participant_ids)
-
-    if policy.scope_type == "household":
-        col = table.c.id if table.name == "households" else table.c.household_id
-        statement = statement.where(col.in_(hh_ids))
-    elif policy.scope_type == "plan":
-        col = table.c.id if table.name == "plans" else table.c.plan_id
-        statement = statement.where(col.in_(plan_ids))
-    elif policy.scope_type == "participant":
-        statement = statement.where(
-            or_(table.c.plan_id.in_(plan_ids), table.c.id.in_(part_ids))
-        )
-    elif policy.scope_type == "multi_scope":
-        statement = statement.where(
-            or_(
-                table.c.household_id.in_(hh_ids),
-                table.c.plan_id.in_(plan_ids),
-                table.c.participant_id.in_(part_ids),
-            )
-        )
-    elif policy.scope_type == "document":
-        statement = statement.where(
-            or_(table.c.household_id.in_(hh_ids), table.c.plan_id.in_(plan_ids))
-        )
-    return statement
+    for node in visitors.iterate(statement):
+        if isinstance(node, (Subquery, ScalarSelect)) or (
+            node is not statement and isinstance(node, Select)
+        ):
+            return "Subqueries are prohibited in repository statements"
+        if isinstance(node, (Alias, AliasedClass)):
+            return "Table aliases are prohibited in repository statements"
+    return None
 
 
 def _apply_relationship_criteria(statement: Any, cls: type[Any], ctx: ExecutionContext) -> Any:
@@ -185,7 +160,7 @@ def _apply_relationship_criteria(statement: Any, cls: type[Any], ctx: ExecutionC
 
 @event.listens_for(Session, "do_orm_execute")
 def _enforce_tenant_and_relationship_scope(execute_state: Any) -> None:
-    """Central deny-by-default filter for all ORM and Core statements."""
+    """Fail-closed guard: reject bulk DML, raw SQL, subqueries, aliases, and unscoped reads."""
     stmt = execute_state.statement
 
     if is_in_preauth_lookup():
@@ -198,67 +173,58 @@ def _enforce_tenant_and_relationship_scope(execute_state: Any) -> None:
             "Raw SQL is prohibited in tenant-scoped sessions; use ScopedRepository"
         )
 
+    # Reject all bulk insert/update/delete (including bulk-by-PK and bulk_insert_mappings)
+    if isinstance(stmt, (Insert, Update, Delete)) or (
+        execute_state.is_insert or execute_state.is_update or execute_state.is_delete
+    ):
+        raise PermissionDeniedError(
+            "Bulk insert/update/delete is prohibited; use ScopedRepository add/update/delete"
+        )
+
     if execute_state.is_column_load or execute_state.is_relationship_load:
         return
 
-    if not execute_state.all_mappers and _is_raw_table_select(stmt):
-        raise PermissionDeniedError("Table-level select is prohibited; use ORM model queries")
+    forbidden_reason = _has_forbidden_construct(stmt, has_mappers=bool(execute_state.all_mappers))
+    if forbidden_reason is not None:
+        raise PermissionDeniedError(forbidden_reason)
 
     tables = _extract_target_tables(stmt)
     if not tables:
         raise TenantContextError("Statement target tables cannot be determined")
 
     ctx = get_context()
-    is_write = isinstance(stmt, (Insert, Update, Delete))
-
-    if is_write and ctx.is_firm_wide_compliance:
-        raise PermissionDeniedError("Compliance is firm-wide read-only")
-
     for table in tables:
         if table.name == "firms":
-            if is_write:
-                raise PermissionDeniedError("Direct writes to firms table are prohibited")
             continue
-
         policy = MODEL_POLICIES.get(table.name)
         if policy is None:
             raise PermissionDeniedError(f"No access policy declared for table '{table.name}'")
-
         if ctx.firm_id is None:
             raise TenantContextError(
                 "Refusing tenant-scoped statement without firm_id in ExecutionContext"
             )
-
-        if is_write:
-            if not _role_allows(policy.write_roles, ctx):
-                raise PermissionDeniedError(
-                    f"Actor lacks write permission for table '{table.name}'"
-                )
-            if isinstance(stmt, Insert):
-                raise PermissionDeniedError(
-                    "Core insert() is prohibited; use ScopedRepository.add()"
-                )
-            if isinstance(stmt, Update):
-                raw_vals = getattr(stmt, "_values", None) or {}
-                for col_key in raw_vals:
-                    col_name = col_key.name if hasattr(col_key, "name") else str(col_key)
-                    if col_name in policy.immutable_scope_columns:
-                        raise PermissionDeniedError(
-                            f"Scope column '{col_name}' is immutable after insert"
-                        )
-        else:
-            if not _role_allows(policy.read_roles, ctx):
-                raise PermissionDeniedError(
-                    f"Actor lacks read permission for table '{table.name}'"
-                )
-
-        if isinstance(stmt, (Select, Update, Delete)):
-            stmt = _apply_table_scope_criteria(stmt, table, policy, ctx)
+        if not _role_allows(policy.read_roles, ctx):
+            raise PermissionDeniedError(f"Actor lacks read permission for table '{table.name}'")
 
     mappers = getattr(execute_state, "all_mappers", ())
-    for mapper in mappers:
-        if issubclass(mapper.class_, FirmScopedMixin) and not ctx.is_firm_wide_compliance:
-            stmt = _apply_relationship_criteria(stmt, mapper.class_, ctx)
+    if not mappers:
+        # e.g. select(func.count()).select_from(Model) — ensure firm_id WHERE is applied
+        firm_id = ctx.firm_id
+        for table in tables:
+            if "firm_id" in table.c:
+                stmt = stmt.where(table.c.firm_id == firm_id)
+    else:
+        firm_id = ctx.firm_id
+        stmt = stmt.options(
+            with_loader_criteria(
+                FirmScopedMixin,
+                lambda cls: cls.firm_id == firm_id,
+                include_aliases=True,
+            )
+        )
+        for mapper in mappers:
+            if issubclass(mapper.class_, FirmScopedMixin) and not ctx.is_firm_wide_compliance:
+                stmt = _apply_relationship_criteria(stmt, mapper.class_, ctx)
 
     execute_state.statement = stmt
 
@@ -292,7 +258,6 @@ def _check_write_object_scope(obj: Any, ctx: ExecutionContext, *, is_dirty: bool
             if col in state.attrs and state.attrs[col].history.has_changes():
                 raise PermissionDeniedError(f"Scope column '{col}' is immutable after insert")
 
-    # Users can never grant or modify their own roles or sponsor grants
     if table_name in {"user_roles", "plan_sponsor_roles"} and raw.user_id == ctx.user_id:
         raise PermissionDeniedError("Users cannot grant or modify their own roles")
 
@@ -384,3 +349,17 @@ async def get_db_session() -> AsyncIterator[NexgileAsyncSession]:
     factory = get_session_factory()
     async with factory() as session:
         yield session
+
+
+async def mark_interrupted_jobs(engine: AsyncEngine) -> int:
+    """On API startup, mark any orphaned 'running' jobs as 'interrupted' for retry."""
+    async with engine.begin() as conn:
+        result = await conn.execute(
+            text(
+                "UPDATE background_jobs "
+                "SET status = 'interrupted', "
+                "error_message = 'Process restarted while job was running' "
+                "WHERE status = 'running'"
+            )
+        )
+        return int(result.rowcount or 0)

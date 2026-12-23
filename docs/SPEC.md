@@ -21,6 +21,7 @@ Modular monolith in `apps/api/src/nexgile_api/modules/`:
 - Each module owns `router.py`, `service.py`, `repository.py`, `models.py`, `schemas.py`, and `tests/`. Modules communicate through service interfaces, never each other's tables directly.
 
 ## 4. Cross-Cutting Invariants
+- **SQLite Isolation Notice**: In this local development build, tenant and relationship isolation is **application-level only** (enforced by `ScopedRepository`, `MODEL_POLICIES`, and SQLAlchemy session hooks). **This build uses test data only; PostgreSQL with native Row-Level Security (RLS) is required before storing real client data.**
 - **Multi-Tenant `firm_id` Isolation**: All tenant-owned tables include `firm_id` and composite foreign keys `(firm_id, id)` so a row can never reference another firm's record.
 - **Fail-Closed Context Enforcement**: Every DB session requires `firm_id` (and user/role context for scoped queries) via `ContextVar` + SQLAlchemy execution guard; reused/pooled sessions without context fail closed and return no rows.
 - **Money & Currency**: `Decimal` / `NUMERIC` only, never `float`, serialized as strings in JSON. Phase 0–1 restricted to `'USD'` via `CHECK (currency = 'USD')`.

@@ -3,8 +3,6 @@
 from datetime import date
 from uuid import UUID
 
-from sqlalchemy import func, select
-
 from nexgile_api.adapters.storage import StorageAdapter
 from nexgile_api.core.context import get_context
 from nexgile_api.core.errors import NotFoundError, PermissionDeniedError, TenantContextError
@@ -30,29 +28,21 @@ async def _assert_document_access(repo: ScopedRepository, doc: DocumentObject) -
         return
 
     if doc.household_id is not None:
-        hm = (
-            await repo.execute(
-                select(HouseholdMembership).where(
-                    HouseholdMembership.firm_id == ctx.firm_id,
-                    HouseholdMembership.household_id == doc.household_id,
-                    HouseholdMembership.user_id == ctx.user_id,
-                )
-            )
-        ).scalar_one_or_none()
-        if hm is not None:
+        hms = await repo.list(
+            HouseholdMembership,
+            filters={"household_id": doc.household_id, "user_id": ctx.user_id},
+            limit=1,
+        )
+        if hms:
             return
 
     if doc.plan_id is not None:
-        psr = (
-            await repo.execute(
-                select(PlanSponsorRole).where(
-                    PlanSponsorRole.firm_id == ctx.firm_id,
-                    PlanSponsorRole.plan_id == doc.plan_id,
-                    PlanSponsorRole.user_id == ctx.user_id,
-                )
-            )
-        ).scalar_one_or_none()
-        if psr is not None:
+        psrs = await repo.list(
+            PlanSponsorRole,
+            filters={"plan_id": doc.plan_id, "user_id": ctx.user_id},
+            limit=1,
+        )
+        if psrs:
             return
 
     raise PermissionDeniedError("User lacks permission for this document")
@@ -135,28 +125,13 @@ async def add_document_version(
     if ctx.firm_id is None or ctx.user_id is None:
         raise TenantContextError("firm_id and user_id context required")
 
-    doc = (
-        await repo.execute(
-            select(DocumentObject).where(
-                DocumentObject.firm_id == ctx.firm_id,
-                DocumentObject.id == document_id,
-            )
-        )
-    ).scalar_one_or_none()
+    doc = await repo.get(DocumentObject, document_id)
     if doc is None:
         raise NotFoundError("Document not found")
 
     await _assert_document_access(repo, doc)
 
-    max_ver = (
-        await repo.execute(
-            select(func.coalesce(func.max(DocumentVersion.version_number), 0)).where(
-                DocumentVersion.firm_id == ctx.firm_id,
-                DocumentVersion.document_id == doc.id,
-            )
-        )
-    ).scalar_one()
-    next_version = int(max_ver) + 1
+    next_version = (await repo.get_max_document_version(document_id=doc.id)) + 1
 
     stored = storage.put_bytes(
         firm_id=ctx.firm_id,
@@ -193,30 +168,20 @@ async def download_document_version(
     if ctx.firm_id is None or ctx.user_id is None:
         raise TenantContextError("firm_id and user_id context required")
 
-    doc = (
-        await repo.execute(
-            select(DocumentObject).where(
-                DocumentObject.firm_id == ctx.firm_id,
-                DocumentObject.id == document_id,
-            )
-        )
-    ).scalar_one_or_none()
+    doc = await repo.get(DocumentObject, document_id)
     if doc is None:
         raise NotFoundError("Document not found")
 
     await _assert_document_access(repo, doc)
 
-    ver = (
-        await repo.execute(
-            select(DocumentVersion).where(
-                DocumentVersion.firm_id == ctx.firm_id,
-                DocumentVersion.document_id == doc.id,
-                DocumentVersion.version_number == version_number,
-            )
-        )
-    ).scalar_one_or_none()
-    if ver is None:
+    versions = await repo.list(
+        DocumentVersion,
+        filters={"document_id": doc.id, "version_number": version_number},
+        limit=1,
+    )
+    if not versions:
         raise NotFoundError("Document version not found")
 
+    ver = versions[0]
     content = storage.get_bytes(ver.storage_key)
     return ver, content
