@@ -111,13 +111,17 @@ export function DashboardHome({ user }: { user: UserMe }) {
                         setSelectedAccount(acct);
                         setSelectedHolding(null);
                       }}
-                      className="flex items-center justify-between rounded-xl border border-slate-200/90 bg-white p-4 text-left transition hover:border-[#0F6E6A] dark:border-slate-800 dark:bg-slate-900"
+                      className={`group flex items-center justify-between rounded-xl border border-slate-200/80 border-l-4 bg-white p-4 text-left shadow-2xs transition hover:-translate-y-0.5 hover:shadow-sm dark:border-slate-800 dark:bg-slate-900 ${
+                        isLiability ? "border-l-rose-600" : "border-l-[#0F6E6A]"
+                      }`}
                     >
                       <div>
-                        <p className="text-xs uppercase tracking-wider text-slate-500">
+                        <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                           {acct.account_type} • {acct.account_mask}
+                        </span>
+                        <p className="mt-1.5 font-medium text-[#14213D] group-hover:text-[#0F6E6A] dark:text-white">
+                          {acct.name}
                         </p>
-                        <p className="mt-0.5 font-medium">{acct.name}</p>
                       </div>
                       <div className="flex items-center gap-2">
                         <span
@@ -129,7 +133,7 @@ export function DashboardHome({ user }: { user: UserMe }) {
                         >
                           {formatUSD(acct.market_value)}
                         </span>
-                        <ChevronRight className="h-4 w-4 text-slate-400" />
+                        <ChevronRight className="h-4 w-4 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-[#0F6E6A]" />
                       </div>
                     </button>
                   );
@@ -166,6 +170,12 @@ export function DashboardHome({ user }: { user: UserMe }) {
                       <p className="text-sm tabular-nums">
                         Funded: <strong>{formatUSD(funded)}</strong> / {formatUSD(target)} ({pct}%)
                       </p>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-[#F3F6F8] dark:bg-slate-800">
+                      <div
+                        className="h-full rounded-full bg-[#0F6E6A] transition-all duration-300"
+                        style={{ width: `${pct}%` }}
+                      />
                     </div>
                     <div className="grid gap-4 sm:grid-cols-2">
                       <label className="text-xs">
