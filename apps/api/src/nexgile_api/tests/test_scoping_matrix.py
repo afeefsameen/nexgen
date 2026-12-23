@@ -630,11 +630,11 @@ async def test_reads_session_get_bulk_and_raw_sql_for_all_models(
             res_upd = await session.execute(
                 update(Household).where(Household.id == data["hh_a2"]).values(tier="tampered")
             )
-            assert res_upd.rowcount == 0
+            assert getattr(res_upd, "rowcount", None) == 0
             res_del = await session.execute(
                 delete(Plan).where(Plan.id == data["plan_b1"])
             )
-            assert res_del.rowcount == 0
+            assert getattr(res_del, "rowcount", None) == 0
 
 
 async def test_writes_blocked_across_firms_households_and_plans(

@@ -1,6 +1,6 @@
 """FastAPI application entry point with APScheduler and in-memory rate limiting."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -38,14 +38,13 @@ app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
 @app.middleware("http")
 async def in_memory_rate_limit_middleware(
     request: Request,
-    call_next: object,
+    call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
     """Apply in-memory sliding-window rate limiting per client IP."""
     client_host = request.client.host if request.client else "unknown"
     if not rate_limiter.allow(client_host):
         return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded"})
-    response: Response = await call_next(request)  # type: ignore[operator]
-    return response
+    return await call_next(request)
 
 
 @app.get("/api/v1/health")

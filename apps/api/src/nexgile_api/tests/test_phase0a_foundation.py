@@ -432,9 +432,9 @@ def test_decimal_cache_rate_limiter_and_log_notifications(caplog: pytest.LogCapt
         amount: MoneyDecimal
 
     with pytest.raises(PydanticValidationError):
-        MoneyOut(amount=12.34)  # type: ignore[arg-type]
+        MoneyOut.model_validate({"amount": 12.34})
 
-    serialized = MoneyOut(amount="12.3456").model_dump_json()
+    serialized = MoneyOut.model_validate({"amount": "12.3456"}).model_dump_json()
     assert '"12.3456"' in serialized
 
     cache = InMemoryCache()
