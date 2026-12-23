@@ -15,15 +15,18 @@ from nexgile_api.core.config import get_settings
 from nexgile_api.core.db import Base, _enable_sqlite_pragmas
 
 # Import all ORM models so Base.metadata is populated
+from nexgile_api.modules.accounts import models as _accounts_models  # noqa: F401
 from nexgile_api.modules.advisor import models as _advisor_models  # noqa: F401
 from nexgile_api.modules.approvals import models as _approvals_models  # noqa: F401
 from nexgile_api.modules.audit import models as _audit_models  # noqa: F401
 from nexgile_api.modules.configs import models as _configs_models  # noqa: F401
 from nexgile_api.modules.documents import models as _documents_models  # noqa: F401
+from nexgile_api.modules.goals import models as _goals_models  # noqa: F401
 from nexgile_api.modules.households import models as _households_models  # noqa: F401
 from nexgile_api.modules.identity import models as _identity_models  # noqa: F401
 from nexgile_api.modules.jobs import models as _jobs_models  # noqa: F401
 from nexgile_api.modules.plans import models as _plans_models  # noqa: F401
+from nexgile_api.modules.portfolio import models as _portfolio_models  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:

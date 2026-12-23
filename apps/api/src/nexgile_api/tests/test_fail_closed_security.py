@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import Session, aliased
 
 from nexgile_api.core.context import context_scope
 from nexgile_api.core.db import Base, NexgileAsyncSession, create_engine_and_sessionmaker
@@ -320,6 +320,13 @@ async def test_bulk_insert_mappings_rejected(
 ) -> None:
     """run_sync / bulk_insert_mappings is blocked."""
     _, factory, data = sec_env
+
+    def _bulk_insert(sync_session: Session) -> None:
+        sync_session.bulk_insert_mappings(
+            Household,
+            [{"id": uuid4(), "firm_id": data["firm_b"], "name": "X", "tier": "hnw"}],
+        )
+
     async with factory() as session:
         with (
             context_scope(
@@ -329,9 +336,4 @@ async def test_bulk_insert_mappings_rejected(
             ),
             pytest.raises(TenantContextError, match="run_sync"),
         ):
-            await session.run_sync(
-                lambda s: s.bulk_insert_mappings(
-                    Household,
-                    [{"id": uuid4(), "firm_id": data["firm_b"], "name": "X", "tier": "hnw"}],
-                )
-            )
+            await session.run_sync(_bulk_insert)

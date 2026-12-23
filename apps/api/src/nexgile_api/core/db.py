@@ -135,7 +135,7 @@ def _apply_relationship_criteria(statement: Any, cls: type[Any], ctx: ExecutionC
                 include_aliases=True,
             )
         )
-    if table_name in {"approvals", "audit_events"}:
+    if table_name in {"approvals", "audit_events", "accounts"}:
         return statement.options(
             with_loader_criteria(
                 cls,
@@ -146,6 +146,21 @@ def _apply_relationship_criteria(statement: Any, cls: type[Any], ctx: ExecutionC
                 ),
                 include_aliases=True,
             )
+        )
+    if table_name == "goals":
+        return statement.options(
+            with_loader_criteria(
+                cls,
+                lambda c: or_(
+                    c.household_id.in_(hh_ids),
+                    c.participant_id.in_(part_ids),
+                ),
+                include_aliases=True,
+            )
+        )
+    if table_name == "portfolios":
+        return statement.options(
+            with_loader_criteria(cls, lambda c: c.household_id.in_(hh_ids), include_aliases=True)
         )
     if table_name == "document_objects":
         return statement.options(
@@ -193,8 +208,16 @@ def _enforce_tenant_and_relationship_scope(execute_state: Any) -> None:
         raise TenantContextError("Statement target tables cannot be determined")
 
     ctx = get_context()
+    global_ref_tables = {
+        "firms",
+        "custodians",
+        "instruments",
+        "instrument_prices",
+        "benchmarks",
+        "benchmark_returns",
+    }
     for table in tables:
-        if table.name == "firms":
+        if table.name in global_ref_tables:
             continue
         policy = MODEL_POLICIES.get(table.name)
         if policy is None:
@@ -269,15 +292,19 @@ def _check_write_object_scope(obj: Any, ctx: ExecutionContext, *, is_dirty: bool
         target_plan = raw.id if table_name == "plans" else raw.plan_id
         if target_plan not in ctx.authorized_plan_ids:
             raise PermissionDeniedError("Cross-plan write denied")
-    elif policy.scope_type == "participant":
-        if (
-            raw.plan_id not in ctx.authorized_plan_ids
-            and raw.id not in ctx.authorized_participant_ids
-        ):
-            raise PermissionDeniedError("Cross-plan/participant write denied")
+    elif policy.scope_type == "participant" and (
+        raw.plan_id not in ctx.authorized_plan_ids
+        and raw.id not in ctx.authorized_participant_ids
+    ):
+        raise PermissionDeniedError("Cross-plan/participant write denied")
+    if table_name == "audit_events" and ctx.is_auth_service:
+        return
     elif policy.scope_type == "multi_scope":
         hh_ok = raw.household_id is not None and raw.household_id in ctx.authorized_household_ids
-        plan_ok = raw.plan_id is not None and raw.plan_id in ctx.authorized_plan_ids
+        plan_ok = (
+            getattr(raw, "plan_id", None) is not None
+            and raw.plan_id in ctx.authorized_plan_ids
+        )
         part_ok = (
             raw.participant_id is not None and raw.participant_id in ctx.authorized_participant_ids
         )

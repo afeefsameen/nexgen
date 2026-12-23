@@ -7,7 +7,9 @@ import { ApprovalsScreen } from "./features/approvals/ApprovalsScreen";
 import { AuditLogScreen } from "./features/audit/AuditLogScreen";
 import { SignInScreen } from "./features/auth/SignInScreen";
 import { DashboardHome } from "./features/dashboards/DashboardHome";
+import { DocumentsScreen } from "./features/documents/DocumentsScreen";
 import { JobsScreen } from "./features/jobs/JobsScreen";
+import { TaxEstateScreen } from "./features/tax/TaxEstateScreen";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -80,6 +82,8 @@ export function PortalApp() {
       onLogout={() => logoutMut.mutate()}
     >
       {route === "home" && <DashboardHome user={user} />}
+      {route === "documents" && <DocumentsScreen user={user} />}
+      {route === "tax" && <TaxEstateScreen />}
       {route === "approvals" && <ApprovalsScreen user={user} />}
       {route === "audit" && <AuditLogScreen />}
       {route === "jobs" && <JobsScreen />}

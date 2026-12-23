@@ -5,7 +5,9 @@ import {
   CheckSquare,
   Command,
   FileText,
+  FolderLock,
   Home,
+  Landmark,
   LogOut,
   Menu,
   Moon,
@@ -17,7 +19,7 @@ import {
 import { ReactNode, useEffect, useState } from "react";
 import type { UserGroup, UserMe } from "../../api/client";
 
-export type NavRoute = "home" | "approvals" | "audit" | "jobs";
+export type NavRoute = "home" | "documents" | "tax" | "approvals" | "audit" | "jobs";
 
 interface NavItem {
   id: NavRoute;
@@ -28,16 +30,21 @@ interface NavItem {
 const NAV_BY_GROUP: Record<UserGroup, NavItem[]> = {
   individual: [
     { id: "home", label: "Wealth Overview", icon: Home },
+    { id: "documents", label: "Document Vault", icon: FolderLock },
+    { id: "tax", label: "Tax, Estate & Giving", icon: Landmark },
     { id: "approvals", label: "Requests & Approvals", icon: CheckSquare },
     { id: "audit", label: "Activity Log", icon: FileText },
   ],
   institutional: [
     { id: "home", label: "Plan & Fiduciary Health", icon: Building2 },
+    { id: "documents", label: "Plan Documents", icon: FolderLock },
     { id: "approvals", label: "Plan Approvals", icon: CheckSquare },
     { id: "audit", label: "Compliance & Audit", icon: ShieldCheck },
   ],
   internal: [
     { id: "home", label: "Advisor Workstation", icon: Briefcase },
+    { id: "documents", label: "Document Vault", icon: FolderLock },
+    { id: "tax", label: "Tax & Estate", icon: Landmark },
     { id: "approvals", label: "Approvals Queue", icon: CheckSquare },
     { id: "audit", label: "Audit Trail", icon: ShieldCheck },
     { id: "jobs", label: "Background Jobs", icon: Activity },

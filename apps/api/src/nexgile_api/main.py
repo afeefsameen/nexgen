@@ -18,13 +18,20 @@ from nexgile_api.core.errors import (
     TenantContextError,
     ValidationError,
 )
+from nexgile_api.modules.accounts.router import router as accounts_router
+from nexgile_api.modules.advisor.router import router as advisor_router
 from nexgile_api.modules.approvals.router import router as approvals_router
 from nexgile_api.modules.audit.router import router as audit_router
 from nexgile_api.modules.configs.router import router as configs_router
+from nexgile_api.modules.documents.router import router as documents_router
+from nexgile_api.modules.goals.router import router as goals_router
 from nexgile_api.modules.households.router import router as households_router
 from nexgile_api.modules.identity.router import router as auth_router
 from nexgile_api.modules.jobs.router import router as jobs_router
 from nexgile_api.modules.plans.router import router as plans_router
+from nexgile_api.modules.portfolio.router import router as portfolio_router
+from nexgile_api.modules.search.router import router as search_router
+from nexgile_api.modules.tax.router import router as tax_router
 
 settings = get_settings()
 rate_limiter = InMemoryRateLimiter(
@@ -96,6 +103,13 @@ async def _handle_conflict(_req: Request, exc: ConflictError) -> JSONResponse:
 app.include_router(auth_router)
 app.include_router(households_router)
 app.include_router(plans_router)
+app.include_router(accounts_router)
+app.include_router(portfolio_router)
+app.include_router(goals_router)
+app.include_router(documents_router)
+app.include_router(search_router)
+app.include_router(advisor_router)
+app.include_router(tax_router)
 app.include_router(approvals_router)
 app.include_router(audit_router)
 app.include_router(configs_router)

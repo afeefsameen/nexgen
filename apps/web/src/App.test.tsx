@@ -10,6 +10,7 @@ import {
   StaleDataBanner,
 } from "./components/states/StandardStates";
 import { ApprovalsScreen } from "./features/approvals/ApprovalsScreen";
+import { NetWorthTimeline } from "./features/dashboards/NetWorthTimeline";
 import type { UserMe } from "./api/client";
 
 const mockUser: UserMe = {
@@ -91,5 +92,24 @@ describe("Phase 0B UI Shell & Standard States", () => {
     const btn = await screen.findByRole("button", { name: "Self-Approval Blocked" });
     expect(btn).toBeDisabled();
     vi.unstubAllGlobals();
+  });
+
+  it("renders NetWorthTimeline and switches to table alternative", () => {
+    render(
+      <NetWorthTimeline
+        points={[
+          {
+            as_of_date: "2026-12-23",
+            assets_total: "1630000.0000",
+            liabilities_total: "-424850.0000",
+            net_worth: "1205150.0000",
+          },
+        ]}
+        selectedIndex={0}
+        onSelectIndex={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("$1,205,150")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Table Alternative" })).toBeInTheDocument();
   });
 });

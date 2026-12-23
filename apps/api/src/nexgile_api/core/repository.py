@@ -7,12 +7,12 @@ complex query methods. Never exposes AsyncSession, sync_session, run_sync, or Se
 from builtins import list as py_list
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, TypeVar
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from nexgile_api.core.context import ExecutionContext, _preauth_lookup_scope, get_context
 from nexgile_api.core.db import FirmScopedMixin, NexgileAsyncSession
@@ -76,6 +76,46 @@ class ResolvedUserScopes:
     authorized_participant_ids: frozenset[UUID]
     is_firm_wide_compliance: bool
     available_user_groups: frozenset[str]
+
+
+@dataclass(frozen=True)
+class NetWorthPoint:
+    """Single date point on the household Net-Worth Timeline."""
+
+    as_of_date: date
+    assets_total: Decimal
+    liabilities_total: Decimal
+    net_worth: Decimal
+
+
+@dataclass(frozen=True)
+class HoldingWithInstrument:
+    """Holding joined with instrument metadata."""
+
+    id: UUID
+    account_id: UUID
+    symbol: str
+    instrument_name: str
+    asset_class: str
+    quantity: Decimal
+    market_price: Decimal
+    market_value: Decimal
+    cost_basis_total: Decimal
+    unrealized_gain: Decimal
+    as_of_at: datetime
+
+
+@dataclass(frozen=True)
+class GoalSummaryRow:
+    """Goal with calculated funded amount from linked accounts."""
+
+    id: UUID
+    goal_type: str
+    name: str
+    target_amount: Decimal
+    funded_amount: Decimal
+    target_date: date
+    priority: int
 
 
 def _require_policy_and_role(
@@ -510,3 +550,221 @@ class ScopedRepository:
                 is_firm_wide_compliance="compliance_officer" in roles,
                 available_user_groups=frozenset(groups),
             )
+
+    # === Phase 1 Named Queries ===
+
+    async def _household_account_ids(self, *, household_id: UUID) -> py_list[UUID]:
+        from nexgile_api.modules.accounts.models import Account
+        from nexgile_api.modules.households.models import HouseholdMembership
+        from nexgile_api.modules.plans.models import Participant
+
+        ctx = get_context()
+        if ctx.firm_id is None:
+            raise TenantContextError("firm_id required")
+        if not ctx.is_firm_wide_compliance and household_id not in ctx.authorized_household_ids:
+            raise PermissionDeniedError("Not authorized for this household")
+
+        agg_part_ids = (
+            await self._session.execute(
+                select(Participant.id)
+                .join(
+                    HouseholdMembership,
+                    (HouseholdMembership.user_id == Participant.user_id)
+                    & (HouseholdMembership.firm_id == Participant.firm_id),
+                )
+                .where(
+                    Participant.firm_id == ctx.firm_id,
+                    HouseholdMembership.household_id == household_id,
+                    HouseholdMembership.relationship_role.in_(("primary", "spouse")),
+                    Participant.allow_household_aggregation.is_(True),
+                )
+            )
+        ).scalars().all()
+
+        acct_ids = (
+            await self._session.execute(
+                select(Account.id).where(
+                    Account.firm_id == ctx.firm_id,
+                    or_(
+                        Account.household_id == household_id,
+                        Account.participant_id.in_(tuple(agg_part_ids)),
+                    ),
+                )
+            )
+        ).scalars().all()
+        return py_list(acct_ids)
+
+    async def get_net_worth_timeline(self, *, household_id: UUID) -> py_list[NetWorthPoint]:
+        """Aggregate historical account_balance_snapshots into net-worth timeline."""
+        from nexgile_api.modules.accounts.models import Account, AccountBalanceSnapshot
+
+        ctx = get_context()
+        if ctx.firm_id is None:
+            raise TenantContextError("firm_id required")
+
+        acct_ids = await self._household_account_ids(household_id=household_id)
+        if not acct_ids:
+            return []
+
+        rows: Sequence[Any] = (
+            await self._session.execute(
+                select(
+                    AccountBalanceSnapshot.as_of_date,
+                    Account.account_category,
+                    AccountBalanceSnapshot.market_value,
+                )
+                .join(
+                    Account,
+                    (Account.id == AccountBalanceSnapshot.account_id)
+                    & (Account.firm_id == AccountBalanceSnapshot.firm_id),
+                )
+                .where(
+                    AccountBalanceSnapshot.firm_id == ctx.firm_id,
+                    AccountBalanceSnapshot.account_id.in_(tuple(acct_ids)),
+                )
+                .order_by(AccountBalanceSnapshot.as_of_date.asc())
+            )
+        ).all()
+
+        by_date: dict[date, tuple[Decimal, Decimal]] = {}
+        for snap_date, category, val in rows:
+            dec_val = Decimal(str(val))
+            assets, liab = by_date.get(snap_date, (Decimal("0.0000"), Decimal("0.0000")))
+            if category == "liability":
+                liab += dec_val
+            else:
+                assets += dec_val
+            by_date[snap_date] = (assets, liab)
+
+        return [
+            NetWorthPoint(
+                as_of_date=snap_d,
+                assets_total=asset_val,
+                liabilities_total=liab_val,
+                net_worth=asset_val + liab_val,
+            )
+            for snap_d, (asset_val, liab_val) in sorted(by_date.items())
+        ]
+
+    async def get_account_holdings_with_instruments(
+        self, *, account_id: UUID
+    ) -> py_list[HoldingWithInstrument]:
+        """Return holdings joined with instrument metadata for an authorized account."""
+        from nexgile_api.modules.accounts.models import Account, Holding, Instrument
+
+        ctx = get_context()
+        if ctx.firm_id is None:
+            raise TenantContextError("firm_id required")
+
+        acct = await self.get(Account, account_id)
+        if acct is None:
+            raise PermissionDeniedError("Account not found or not authorized")
+
+        rows: Sequence[Any] = (
+            await self._session.execute(
+                select(Holding, Instrument)
+                .join(Instrument, Instrument.id == Holding.instrument_id)
+                .where(
+                    Holding.firm_id == ctx.firm_id,
+                    Holding.account_id == account_id,
+                )
+            )
+        ).all()
+        return [
+            HoldingWithInstrument(
+                id=h.id,
+                account_id=h.account_id,
+                symbol=inst.symbol,
+                instrument_name=inst.name,
+                asset_class=inst.asset_class,
+                quantity=Decimal(str(h.quantity)),
+                market_price=Decimal(str(h.market_price)),
+                market_value=Decimal(str(h.market_value)),
+                cost_basis_total=Decimal(str(h.cost_basis_total)),
+                unrealized_gain=Decimal(str(h.market_value)) - Decimal(str(h.cost_basis_total)),
+                as_of_at=h.as_of_at,
+            )
+            for h, inst in rows
+        ]
+
+    async def get_holding_tax_lots(self, *, holding_id: UUID) -> py_list[Any]:
+        """Return tax lots for an authorized holding."""
+        from nexgile_api.modules.accounts.models import Account, Holding, TaxLot
+
+        ctx = get_context()
+        if ctx.firm_id is None:
+            raise TenantContextError("firm_id required")
+
+        holding = await self.get(Holding, holding_id)
+        if holding is None:
+            raise PermissionDeniedError("Holding not found or not authorized")
+
+        acct = await self.get(Account, holding.account_id)
+        if acct is None:
+            raise PermissionDeniedError("Account not authorized")
+
+        return py_list(
+            (
+                await self._session.execute(
+                    select(TaxLot).where(
+                        TaxLot.firm_id == ctx.firm_id,
+                        TaxLot.holding_id == holding_id,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+    async def get_goals_with_funding(self, *, household_id: UUID) -> py_list[GoalSummaryRow]:
+        """Return household goals with funded amounts calculated from linked accounts."""
+        from nexgile_api.modules.accounts.models import Account
+        from nexgile_api.modules.goals.models import Goal, GoalAccountLink
+
+        ctx = get_context()
+        if ctx.firm_id is None:
+            raise TenantContextError("firm_id required")
+        if not ctx.is_firm_wide_compliance and household_id not in ctx.authorized_household_ids:
+            raise PermissionDeniedError("Not authorized for this household")
+
+        goals = (
+            await self._session.execute(
+                select(Goal).where(
+                    Goal.firm_id == ctx.firm_id,
+                    Goal.household_id == household_id,
+                )
+            )
+        ).scalars().all()
+
+        links: Sequence[Any] = (
+            await self._session.execute(
+                select(GoalAccountLink, Account.market_value)
+                .join(
+                    Account,
+                    (Account.id == GoalAccountLink.account_id)
+                    & (Account.firm_id == GoalAccountLink.firm_id),
+                )
+                .where(GoalAccountLink.firm_id == ctx.firm_id)
+            )
+        ).all()
+
+        funded_by_goal: dict[UUID, Decimal] = {}
+        for link, acct_val in links:
+            pct = Decimal(str(link.allocation_pct)) / Decimal("100")
+            contrib = Decimal(str(acct_val)) * pct
+            funded_by_goal[link.goal_id] = funded_by_goal.get(
+                link.goal_id, Decimal("0.0000")
+            ) + contrib
+
+        return [
+            GoalSummaryRow(
+                id=g.id,
+                goal_type=g.goal_type,
+                name=g.name,
+                target_amount=Decimal(str(g.target_amount)),
+                funded_amount=funded_by_goal.get(g.id, Decimal("0.0000")),
+                target_date=g.target_date,
+                priority=g.priority,
+            )
+            for g in goals
+        ]

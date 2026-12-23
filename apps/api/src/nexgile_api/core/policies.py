@@ -119,4 +119,75 @@ MODEL_POLICIES: dict[str, ModelPolicy] = {
         read_roles=ALL_AUTH_ROLES,
         write_roles=ALL_AUTH_ROLES,
     ),
+    # === Phase 1 Models ===
+    "import_batches": ModelPolicy(
+        scope_type="firm_only",
+        read_roles=ALL_AUTH_ROLES,
+        write_roles=ALL_AUTH_ROLES,
+    ),
+    "correction_history": ModelPolicy(
+        scope_type="firm_only",
+        read_roles=ALL_AUTH_ROLES,
+        write_roles=ADMIN_ROLES,
+    ),
+    "accounts": ModelPolicy(
+        scope_type="multi_scope",
+        read_roles=ALL_AUTH_ROLES,
+        write_roles=ALL_AUTH_ROLES,
+    ),
+    "account_balance_snapshots": ModelPolicy(
+        scope_type="firm_only",
+        read_roles=ALL_AUTH_ROLES,
+        write_roles=ALL_AUTH_ROLES,
+    ),
+    "account_access_grants": ModelPolicy(
+        scope_type="firm_only",
+        read_roles=ALL_AUTH_ROLES,
+        write_roles=ADMIN_ROLES,
+    ),
+    "holdings": ModelPolicy(
+        scope_type="firm_only",
+        read_roles=ALL_AUTH_ROLES,
+        write_roles=ALL_AUTH_ROLES,
+    ),
+    "holding_snapshots": ModelPolicy(
+        scope_type="firm_only",
+        read_roles=ALL_AUTH_ROLES,
+        write_roles=ALL_AUTH_ROLES,
+    ),
+    "tax_lots": ModelPolicy(
+        scope_type="firm_only",
+        read_roles=ALL_AUTH_ROLES,
+        write_roles=ALL_AUTH_ROLES,
+    ),
+    "transactions": ModelPolicy(
+        scope_type="firm_only",
+        read_roles=ALL_AUTH_ROLES,
+        write_roles=ALL_AUTH_ROLES,
+    ),
+    "portfolios": ModelPolicy(
+        scope_type="household",
+        read_roles=ALL_AUTH_ROLES,
+        write_roles=ALL_AUTH_ROLES,
+    ),
+    "portfolio_accounts": ModelPolicy(
+        scope_type="firm_only",
+        read_roles=ALL_AUTH_ROLES,
+        write_roles=ALL_AUTH_ROLES,
+    ),
+    "goals": ModelPolicy(
+        scope_type="multi_scope",
+        read_roles=ALL_AUTH_ROLES,
+        write_roles=ALL_AUTH_ROLES,
+    ),
+    "goal_account_links": ModelPolicy(
+        scope_type="firm_only",
+        read_roles=ALL_AUTH_ROLES,
+        write_roles=ALL_AUTH_ROLES,
+    ),
+    "scenarios": ModelPolicy(
+        scope_type="firm_only",
+        read_roles=ALL_AUTH_ROLES,
+        write_roles=ALL_AUTH_ROLES,
+    ),
 }
