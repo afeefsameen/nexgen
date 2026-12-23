@@ -59,11 +59,23 @@ class LoginLookupResult:
 class SessionLookupResult:
     """Minimal fields returned by pre-auth session lookup."""
 
+    session_id: UUID
     firm_id: UUID
     user_id: UUID
     active_user_group: str
     mfa_verified: bool
     roles: frozenset[str]
+
+
+@dataclass(frozen=True)
+class ResolvedUserScopes:
+    """Resolved household, plan, participant, and compliance scopes for a user."""
+
+    authorized_household_ids: frozenset[UUID]
+    authorized_plan_ids: frozenset[UUID]
+    authorized_participant_ids: frozenset[UUID]
+    is_firm_wide_compliance: bool
+    available_user_groups: frozenset[str]
 
 
 def _require_policy_and_role(
@@ -353,6 +365,7 @@ class ScopedRepository:
             sess_row: Any = (
                 await self._session.execute(
                     select(
+                        AuthSession.id,
                         AuthSession.firm_id,
                         AuthSession.user_id,
                         AuthSession.active_user_group,
@@ -365,7 +378,15 @@ class ScopedRepository:
             if sess_row is None:
                 return None
 
-            firm_id, user_id, active_group, mfa_verified, expires_at, revoked_at = sess_row
+            (
+                session_id,
+                firm_id,
+                user_id,
+                active_group,
+                mfa_verified,
+                expires_at,
+                revoked_at,
+            ) = sess_row
             if expires_at.tzinfo is None:
                 expires_at = expires_at.replace(tzinfo=UTC)
             if revoked_at is not None or expires_at <= now:
@@ -381,9 +402,111 @@ class ScopedRepository:
                 )
             ).scalars().all()
             return SessionLookupResult(
+                session_id=session_id,
                 firm_id=firm_id,
                 user_id=user_id,
                 active_user_group=active_group,
                 mfa_verified=bool(mfa_verified),
                 roles=frozenset(role_rows),
+            )
+
+    async def resolve_user_scopes(
+        self, *, firm_id: UUID, user_id: UUID, roles: frozenset[str]
+    ) -> ResolvedUserScopes:
+        """Resolve household, plan, participant, and compliance scopes for a user."""
+        from nexgile_api.modules.advisor.models import AdvisorTeamMembership
+        from nexgile_api.modules.households.models import (
+            HouseholdAdvisorAssignment,
+            HouseholdMembership,
+        )
+        from nexgile_api.modules.identity.models import UserRole
+        from nexgile_api.modules.plans.models import (
+            Participant,
+            PlanAdvisorAssignment,
+            PlanSponsorRole,
+        )
+
+        with _preauth_lookup_scope():
+            hh_direct = (
+                await self._session.execute(
+                    select(HouseholdMembership.household_id).where(
+                        HouseholdMembership.firm_id == firm_id,
+                        HouseholdMembership.user_id == user_id,
+                    )
+                )
+            ).scalars().all()
+
+            team_ids = (
+                await self._session.execute(
+                    select(AdvisorTeamMembership.team_id).where(
+                        AdvisorTeamMembership.firm_id == firm_id,
+                        AdvisorTeamMembership.user_id == user_id,
+                    )
+                )
+            ).scalars().all()
+
+            hh_advised: py_list[UUID] = []
+            plan_advised: py_list[UUID] = []
+            if team_ids:
+                hh_advised = py_list(
+                    (
+                        await self._session.execute(
+                            select(HouseholdAdvisorAssignment.household_id).where(
+                                HouseholdAdvisorAssignment.firm_id == firm_id,
+                                HouseholdAdvisorAssignment.team_id.in_(tuple(team_ids)),
+                                HouseholdAdvisorAssignment.status == "active",
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                plan_advised = py_list(
+                    (
+                        await self._session.execute(
+                            select(PlanAdvisorAssignment.plan_id).where(
+                                PlanAdvisorAssignment.firm_id == firm_id,
+                                PlanAdvisorAssignment.team_id.in_(tuple(team_ids)),
+                                PlanAdvisorAssignment.status == "active",
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+
+            plan_sponsor = (
+                await self._session.execute(
+                    select(PlanSponsorRole.plan_id).where(
+                        PlanSponsorRole.firm_id == firm_id,
+                        PlanSponsorRole.user_id == user_id,
+                    )
+                )
+            ).scalars().all()
+
+            part_rows: Sequence[Any] = (
+                await self._session.execute(
+                    select(Participant.id, Participant.plan_id).where(
+                        Participant.firm_id == firm_id,
+                        Participant.user_id == user_id,
+                    )
+                )
+            ).all()
+
+            groups = (
+                await self._session.execute(
+                    select(UserRole.user_group).where(
+                        UserRole.firm_id == firm_id,
+                        UserRole.user_id == user_id,
+                        UserRole.is_active.is_(True),
+                    )
+                )
+            ).scalars().all()
+
+            return ResolvedUserScopes(
+                authorized_household_ids=frozenset((*hh_direct, *hh_advised)),
+                authorized_plan_ids=frozenset((*plan_sponsor, *plan_advised)),
+                authorized_participant_ids=frozenset(r[0] for r in part_rows),
+                is_firm_wide_compliance="compliance_officer" in roles,
+                available_user_groups=frozenset(groups),
             )

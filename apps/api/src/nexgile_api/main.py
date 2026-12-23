@@ -1,15 +1,30 @@
-"""FastAPI application entry point with APScheduler and in-memory rate limiting."""
+"""FastAPI application entry point with APScheduler, CORS, and Phase 0B routers."""
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from nexgile_api.core.cache import InMemoryRateLimiter
 from nexgile_api.core.config import get_settings
 from nexgile_api.core.db import get_engine, mark_interrupted_jobs
+from nexgile_api.core.errors import (
+    ConflictError,
+    NotFoundError,
+    PermissionDeniedError,
+    TenantContextError,
+    ValidationError,
+)
+from nexgile_api.modules.approvals.router import router as approvals_router
+from nexgile_api.modules.audit.router import router as audit_router
+from nexgile_api.modules.configs.router import router as configs_router
+from nexgile_api.modules.households.router import router as households_router
+from nexgile_api.modules.identity.router import router as auth_router
+from nexgile_api.modules.jobs.router import router as jobs_router
+from nexgile_api.modules.plans.router import router as plans_router
 
 settings = get_settings()
 rate_limiter = InMemoryRateLimiter(
@@ -23,7 +38,6 @@ scheduler = AsyncIOScheduler()
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Manage APScheduler and interrupted job recovery."""
     await mark_interrupted_jobs(get_engine())
-
     scheduler.start()
     try:
         yield
@@ -32,6 +46,14 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.middleware("http")
@@ -44,6 +66,40 @@ async def in_memory_rate_limit_middleware(
     if not rate_limiter.allow(client_host):
         return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded"})
     return await call_next(request)
+
+
+@app.exception_handler(TenantContextError)
+async def _handle_tenant_err(_req: Request, exc: TenantContextError) -> JSONResponse:
+    return JSONResponse(status_code=403, content={"detail": str(exc)})
+
+
+@app.exception_handler(PermissionDeniedError)
+async def _handle_perm_err(_req: Request, exc: PermissionDeniedError) -> JSONResponse:
+    return JSONResponse(status_code=403, content={"detail": str(exc)})
+
+
+@app.exception_handler(NotFoundError)
+async def _handle_not_found(_req: Request, exc: NotFoundError) -> JSONResponse:
+    return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+
+@app.exception_handler(ValidationError)
+async def _handle_validation(_req: Request, exc: ValidationError) -> JSONResponse:
+    return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+
+@app.exception_handler(ConflictError)
+async def _handle_conflict(_req: Request, exc: ConflictError) -> JSONResponse:
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
+app.include_router(auth_router)
+app.include_router(households_router)
+app.include_router(plans_router)
+app.include_router(approvals_router)
+app.include_router(audit_router)
+app.include_router(configs_router)
+app.include_router(jobs_router)
 
 
 @app.get("/api/v1/health")
