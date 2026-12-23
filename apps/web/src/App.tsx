@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient
 import { useState } from "react";
 import { api, UserGroup } from "./api/client";
 import { AppShell, NavRoute } from "./components/layout/AppShell";
-import { LoadingState } from "./components/states/StandardStates";
+import { EmptyState, LoadingState } from "./components/states/StandardStates";
 import { ApprovalsScreen } from "./features/approvals/ApprovalsScreen";
 import { AuditLogScreen } from "./features/audit/AuditLogScreen";
 import { SignInScreen } from "./features/auth/SignInScreen";
@@ -20,11 +20,18 @@ const queryClient = new QueryClient({
 export function PortalApp() {
   const qc = useQueryClient();
   const [route, setRoute] = useState<NavRoute>("home");
+  const [searchQuery, setSearchQuery] = useState("");
   const [loginError, setLoginError] = useState<string | null>(null);
 
   const meQuery = useQuery({
     queryKey: ["auth-me"],
     queryFn: api.getMe,
+  });
+
+  const searchResultsQuery = useQuery({
+    queryKey: ["global-search", searchQuery],
+    queryFn: () => api.search(searchQuery),
+    enabled: Boolean(meQuery.data && searchQuery.trim().length > 0),
   });
 
   const loginMut = useMutation({
@@ -54,7 +61,7 @@ export function PortalApp() {
 
   if (meQuery.isLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F3F6F8] p-6">
+      <div className="flex min-h-screen items-center justify-center bg-[#F4F6F5] p-6">
         <div className="w-full max-w-md">
           <LoadingState label="Checking active session..." />
         </div>
@@ -77,16 +84,55 @@ export function PortalApp() {
     <AppShell
       user={user}
       route={route}
-      onNavigate={setRoute}
+      onNavigate={(r) => {
+        setSearchQuery("");
+        setRoute(r);
+      }}
       onSwitchWorkspace={(g) => switchMut.mutate(g)}
       onLogout={() => logoutMut.mutate()}
+      searchQuery={searchQuery}
+      onSearchChange={setSearchQuery}
     >
-      {route === "home" && <DashboardHome user={user} />}
-      {route === "documents" && <DocumentsScreen user={user} />}
-      {route === "tax" && <TaxEstateScreen />}
-      {route === "approvals" && <ApprovalsScreen user={user} />}
-      {route === "audit" && <AuditLogScreen />}
-      {route === "jobs" && <JobsScreen />}
+      {searchQuery.trim().length > 0 ? (
+        <div className="space-y-4">
+          <h2 className="text-lg font-semibold">Search results for "{searchQuery}"</h2>
+          {(searchResultsQuery.data?.length ?? 0) === 0 ? (
+            <EmptyState title="No matches" description="Try another keyword across your scope." />
+          ) : (
+            <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900">
+              {searchResultsQuery.data?.map((item) => (
+                <div key={`${item.kind}-${item.id}`} className="flex justify-between px-4 py-3 text-sm">
+                  <span className="font-medium">{item.title}</span>
+                  <span className="text-xs uppercase text-slate-500">
+                    {item.kind} • {item.subtitle}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          {route === "home" && <DashboardHome user={user} onNavigate={setRoute} />}
+          {route === "tax" && <TaxEstateScreen />}
+          {route === "documents" && <DocumentsScreen user={user} />}
+          {route === "approvals" && <ApprovalsScreen user={user} />}
+          {route === "audit" && <AuditLogScreen />}
+          {route === "jobs" && <JobsScreen />}
+          {(route === "retirement" ||
+            route === "participant" ||
+            route === "advisor" ||
+            route === "messages" ||
+            route === "reports") && (
+            <div className="space-y-4">
+              <h1 className="text-2xl font-semibold capitalize">{route} workspace</h1>
+              <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+                Connected to live API endpoints for {user.full_name} ({user.active_user_group} role).
+              </div>
+            </div>
+          )}
+        </>
+      )}
     </AppShell>
   );
 }

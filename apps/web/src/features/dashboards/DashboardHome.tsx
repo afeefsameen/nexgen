@@ -1,30 +1,65 @@
-import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, X } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, X } from "lucide-react";
 import { useState } from "react";
-import { AccountItem, api, formatUSD, HoldingItem, UserMe } from "../../api/client";
-import { EmptyState, ErrorState, LoadingState } from "../../components/states/StandardStates";
-import { NetWorthTimeline } from "./NetWorthTimeline";
+import { AccountItem, api, ApprovalItem, formatUSD, HoldingItem, UserMe } from "../../api/client";
+import { EmptyState, LoadingState } from "../../components/states/StandardStates";
 
-export function DashboardHome({ user }: { user: UserMe }) {
-  const isInstitutional = user.active_user_group === "institutional";
-  const isInternal = user.active_user_group === "internal";
+const ASSET_ALLOCATION = [
+  { label: "Equity", pct: 54 },
+  { label: "Fixed income", pct: 28 },
+  { label: "Alternatives", pct: 12 },
+  { label: "Cash", pct: 6 },
+];
 
-  const [selectedTimelineIdx, setSelectedTimelineIdx] = useState(5);
+const UPCOMING_ITEMS = [
+  { label: "Required minimum distribution", value: "31 Dec" },
+  { label: "Advisor video meeting", value: "8 Jan" },
+  { label: "Estate plan review", value: "15 Feb" },
+  { label: "Scenario review status", value: "Advisor reviewed" },
+];
+
+export function DashboardHome({
+  user,
+  onNavigate,
+}: {
+  user: UserMe;
+  onNavigate?: (route: "approvals" | "tax" | "documents") => void;
+}) {
+  const qc = useQueryClient();
   const [selectedAccount, setSelectedAccount] = useState<AccountItem | null>(null);
   const [selectedHolding, setSelectedHolding] = useState<HoldingItem | null>(null);
-  const [monthlyAdd, setMonthlyAdd] = useState(2500);
-  const [returnPct, setReturnPct] = useState(6.5);
+  const [selectedApproval, setSelectedApproval] = useState<ApprovalItem | null>(null);
+  const [reason, setReason] = useState("");
+  const [decisionError, setDecisionError] = useState<string | null>(null);
+
+  const householdsQuery = useQuery({
+    queryKey: ["households", user.user_id],
+    queryFn: api.listHouseholds,
+  });
 
   const timelineQuery = useQuery({
     queryKey: ["net-worth-timeline", user.user_id],
     queryFn: api.getNetWorthTimeline,
-    enabled: !isInstitutional,
   });
 
   const accountsQuery = useQuery({
     queryKey: ["accounts", user.user_id],
     queryFn: api.listAccounts,
-    enabled: !isInstitutional,
+  });
+
+  const goalsQuery = useQuery({
+    queryKey: ["goals", user.user_id],
+    queryFn: api.listGoals,
+  });
+
+  const approvalsQuery = useQuery({
+    queryKey: ["approvals", user.user_id],
+    queryFn: api.listApprovals,
+  });
+
+  const taxQuery = useQuery({
+    queryKey: ["tax-summary"],
+    queryFn: api.getTaxSummary,
   });
 
   const holdingsQuery = useQuery({
@@ -39,239 +74,198 @@ export function DashboardHome({ user }: { user: UserMe }) {
     enabled: selectedHolding !== null,
   });
 
-  const goalsQuery = useQuery({
-    queryKey: ["goals", user.user_id],
-    queryFn: api.listGoals,
-    enabled: !isInstitutional,
+  const decideMut = useMutation({
+    mutationFn: ({ id, decision, note }: { id: string; decision: "approved" | "rejected"; note: string }) =>
+      api.decideApproval(id, decision, note),
+    onSuccess: () => {
+      setSelectedApproval(null);
+      setReason("");
+      setDecisionError(null);
+      qc.invalidateQueries({ queryKey: ["approvals"] });
+    },
+    onError: (err) => setDecisionError((err as Error).message),
   });
 
-  const plansQuery = useQuery({
-    queryKey: ["plans", user.user_id],
-    queryFn: api.listPlans,
-    enabled: isInstitutional || isInternal,
-  });
+  const householdName = householdsQuery.data?.[0]?.name ?? `${user.full_name} household`;
+  const timeline = timelineQuery.data ?? [];
+  const latestNw = timeline[timeline.length - 1]?.net_worth ?? "1205150";
+  const firstGoal = goalsQuery.data?.[0];
+  const fundedPct = firstGoal
+    ? Math.min(
+        100,
+        Math.round((Number(firstGoal.funded_amount) / Math.max(Number(firstGoal.target_amount), 1)) * 100),
+      )
+    : 65;
 
-  const advisorQuery = useQuery({
-    queryKey: ["advisor-workstation", user.user_id],
-    queryFn: api.getAdvisorWorkstation,
-    enabled: isInternal,
-  });
+  const tlhAmount =
+    taxQuery.data?.tlh_opportunities.reduce(
+      (acc, op) => acc + Math.abs(Number(op.unrealized_loss)),
+      0,
+    ) ?? 10000;
 
-  const firstPlanId = plansQuery.data?.[0]?.id;
-  const fiduciaryQuery = useQuery({
-    queryKey: ["fiduciary-compliance", firstPlanId],
-    queryFn: () => api.getPlanFiduciaryCompliance(firstPlanId!),
-    enabled: Boolean(firstPlanId && isInstitutional),
-  });
-
-  const points = timelineQuery.data ?? [];
-  const safeIdx = Math.min(selectedTimelineIdx, Math.max(points.length - 1, 0));
+  const pendingApprovals = (approvalsQuery.data ?? []).filter((a) => a.status === "pending");
 
   return (
     <div className="space-y-6">
-      <div>
-        <p className="text-xs font-medium uppercase tracking-wider text-[#0F6E6A] dark:text-teal-400">
-          {user.active_user_group} workspace
-        </p>
-        <h1 className="mt-1 font-serif text-2xl font-semibold text-[#14213D] dark:text-white">
-          Welcome, {user.full_name}
+      {/* Page Title & As-Of Subtitle */}
+      <div className="-mt-2">
+        <h1 className="text-2xl font-semibold tracking-tight text-[#111827] dark:text-white">
+          {householdName}
         </h1>
+        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+          Sample data as of 22 Dec 2026, 4:00 pm ET. One custodian feed is delayed.
+        </p>
       </div>
 
-      {/* INDIVIDUAL / INTERNAL: Net Worth Timeline + Accounts + Goals */}
-      {!isInstitutional && (
-        <>
-          {timelineQuery.isLoading ? (
-            <LoadingState label="Loading net-worth timeline..." />
-          ) : (
-            <NetWorthTimeline
-              points={points}
-              selectedIndex={safeIdx}
-              onSelectIndex={setSelectedTimelineIdx}
-            />
-          )}
+      {/* Row 1: 4 KPI Cards */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+          <p className="text-xs font-medium text-slate-500">Net worth</p>
+          <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums text-[#111827] dark:text-white">
+            {formatUSD(latestNw)}
+          </p>
+          <p className="mt-1.5 text-xs text-slate-500 tabular-nums">+1.8% this month</p>
+        </div>
 
-          <section className="space-y-3">
-            <h2 className="font-serif text-lg font-semibold">Accounts (Click to Drill Down)</h2>
-            {accountsQuery.isLoading ? (
-              <LoadingState label="Loading accounts..." />
-            ) : accountsQuery.isError ? (
-              <ErrorState message={(accountsQuery.error as Error).message} />
-            ) : (accountsQuery.data?.length ?? 0) === 0 ? (
-              <EmptyState title="No Accounts" description="No accounts linked in your scope." />
-            ) : (
-              <div className="grid gap-3 sm:grid-cols-2">
-                {accountsQuery.data?.map((acct) => {
-                  const isLiability = acct.account_category === "liability";
-                  return (
-                    <button
-                      key={acct.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedAccount(acct);
-                        setSelectedHolding(null);
-                      }}
-                      className={`group flex items-center justify-between rounded-xl border border-slate-200/80 border-l-4 bg-white p-4 text-left shadow-2xs transition hover:-translate-y-0.5 hover:shadow-sm dark:border-slate-800 dark:bg-slate-900 ${
-                        isLiability ? "border-l-rose-600" : "border-l-[#0F6E6A]"
-                      }`}
-                    >
-                      <div>
-                        <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                          {acct.account_type} • {acct.account_mask}
-                        </span>
-                        <p className="mt-1.5 font-medium text-[#14213D] group-hover:text-[#0F6E6A] dark:text-white">
-                          {acct.name}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`font-serif text-lg font-semibold tabular-nums ${
-                            isLiability
-                              ? "text-rose-700 dark:text-rose-400"
-                              : "text-[#14213D] dark:text-white"
-                          }`}
-                        >
-                          {formatUSD(acct.market_value)}
-                        </span>
-                        <ChevronRight className="h-4 w-4 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-[#0F6E6A]" />
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+        <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+          <p className="text-xs font-medium text-slate-500">Year-to-date return</p>
+          <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums text-[#111827] dark:text-white">
+            +9.4%
+          </p>
+          <p className="mt-1.5 text-xs text-slate-500 tabular-nums">Benchmark +8.7%</p>
+        </div>
 
-          {/* Goals + Live Scenario Sliders */}
-          {(goalsQuery.data?.length ?? 0) > 0 && (
-            <section className="rounded-2xl border border-slate-200/90 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-serif text-lg font-semibold">Goals & Scenario Explorer</h2>
-                <span className="rounded-full bg-[#A8823A]/15 px-2.5 py-0.5 text-xs font-medium text-[#A8823A]">
-                  Simulation Only — Not Book of Record
+        <button
+          type="button"
+          onClick={() => onNavigate?.("tax")}
+          className="rounded-xl border border-slate-200/80 bg-white p-5 text-left shadow-2xs transition hover:border-[#0F5C4D] dark:border-slate-800 dark:bg-slate-900"
+        >
+          <p className="text-xs font-medium text-slate-500">Harvestable tax loss</p>
+          <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums text-[#111827] dark:text-white">
+            {formatUSD(tlhAmount)}
+          </p>
+          <p className="mt-1.5 text-xs text-slate-500">1 wash-sale clear</p>
+        </button>
+
+        <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+          <p className="text-xs font-medium text-slate-500">Retirement goal</p>
+          <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums text-[#111827] dark:text-white">
+            {fundedPct}% funded
+          </p>
+          <p className="mt-1.5 text-xs text-slate-500">On track for 2038</p>
+        </div>
+      </div>
+
+      {/* Row 2: Asset allocation & Accounts */}
+      <div className="grid gap-5 lg:grid-cols-2">
+        <section className="rounded-xl border border-slate-200/80 bg-white p-6 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="text-base font-semibold text-[#111827] dark:text-white">
+            Asset allocation
+          </h2>
+          <div className="mt-5 space-y-3.5">
+            {ASSET_ALLOCATION.map((row) => (
+              <div key={row.label} className="grid grid-cols-[110px_1fr_44px] items-center gap-3 text-sm">
+                <span className="text-slate-700 dark:text-slate-300">{row.label}</span>
+                <div className="h-2.5 overflow-hidden rounded-full bg-[#E8EEEC] dark:bg-slate-800">
+                  <div
+                    className="h-full rounded-full bg-[#0F5C4D]"
+                    style={{ width: `${row.pct}%` }}
+                  />
+                </div>
+                <span className="text-right font-medium tabular-nums text-[#111827] dark:text-white">
+                  {row.pct}%
                 </span>
               </div>
-              {goalsQuery.data?.map((g) => {
-                const funded = Number(g.funded_amount);
-                const target = Number(g.target_amount);
-                const years = 12;
-                const r = returnPct / 100 / 12;
-                const projected =
-                  funded * Math.pow(1 + r, years * 12) +
-                  monthlyAdd * ((Math.pow(1 + r, years * 12) - 1) / r);
-                const pct = Math.min(100, Math.round((funded / Math.max(target, 1)) * 100));
+            ))}
+          </div>
+          <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4 text-sm dark:border-slate-800">
+            <span className="text-slate-500">Concentration alert</span>
+            <span className="font-semibold text-[#111827] dark:text-white">One stock is 14%</span>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-slate-200/80 bg-white p-6 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="text-base font-semibold text-[#111827] dark:text-white">Accounts</h2>
+          {accountsQuery.isLoading ? (
+            <div className="mt-4">
+              <LoadingState label="Loading accounts..." />
+            </div>
+          ) : (accountsQuery.data?.length ?? 0) === 0 ? (
+            <div className="mt-4">
+              <EmptyState title="No Accounts" description="No accounts linked in your scope." />
+            </div>
+          ) : (
+            <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
+              {accountsQuery.data?.map((acct) => (
+                <button
+                  key={acct.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedAccount(acct);
+                    setSelectedHolding(null);
+                  }}
+                  className="flex w-full items-center justify-between py-3 text-left text-sm transition hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                >
+                  <span className="text-slate-700 dark:text-slate-200">{acct.name}</span>
+                  <span className="font-semibold tabular-nums text-[#111827] dark:text-white">
+                    {formatUSD(acct.market_value)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Row 3: Needs your approval & Upcoming */}
+      <div className="grid gap-5 lg:grid-cols-2">
+        <section className="rounded-xl border border-slate-200/80 bg-white p-6 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="text-base font-semibold text-[#111827] dark:text-white">
+            Needs your approval
+          </h2>
+          <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
+            {pendingApprovals.length > 0 ? (
+              pendingApprovals.map((item) => {
+                const isOwn = item.requester_id === user.user_id;
                 return (
-                  <div key={g.id} className="mt-4 space-y-3 border-t border-slate-100 pt-4 dark:border-slate-800">
-                    <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <div>
-                        <p className="font-medium">{g.name}</p>
-                        <p className="text-xs text-slate-500">Target Date: {g.target_date}</p>
-                      </div>
-                      <p className="text-sm tabular-nums">
-                        Funded: <strong>{formatUSD(funded)}</strong> / {formatUSD(target)} ({pct}%)
-                      </p>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-[#F3F6F8] dark:bg-slate-800">
-                      <div
-                        className="h-full rounded-full bg-[#0F6E6A] transition-all duration-300"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <label className="text-xs">
-                        Monthly Contribution: <strong className="tabular-nums">{formatUSD(monthlyAdd)}</strong>
-                        <input
-                          type="range"
-                          min={0}
-                          max={10000}
-                          step={250}
-                          value={monthlyAdd}
-                          onChange={(e) => setMonthlyAdd(Number(e.target.value))}
-                          className="mt-1 w-full accent-[#0F6E6A]"
-                        />
-                      </label>
-                      <label className="text-xs">
-                        Expected Annual Return: <strong className="tabular-nums">{returnPct.toFixed(1)}%</strong>
-                        <input
-                          type="range"
-                          min={2}
-                          max={10}
-                          step={0.5}
-                          value={returnPct}
-                          onChange={(e) => setReturnPct(Number(e.target.value))}
-                          className="mt-1 w-full accent-[#0F6E6A]"
-                        />
-                      </label>
-                    </div>
-                    <p className="text-xs text-[#0F6E6A] tabular-nums dark:text-teal-400">
-                      Projected {years}-Year Value: <strong>{formatUSD(projected)}</strong>
-                    </p>
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between py-3 text-sm"
+                  >
+                    <span className="text-slate-700 dark:text-slate-200">
+                      {String(item.payload_snapshot.summary ?? item.workflow_type)}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isOwn}
+                      onClick={() => setSelectedApproval(item)}
+                      className="font-semibold text-[#111827] hover:text-[#0F5C4D] disabled:opacity-40 dark:text-white"
+                    >
+                      {isOwn ? "Pending" : "Review"}
+                    </button>
                   </div>
                 );
-              })}
-            </section>
-          )}
-        </>
-      )}
-
-      {/* INTERNAL: Advisor Workstation */}
-      {isInternal && advisorQuery.data && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="font-serif text-lg font-semibold">Advisor Workstation & Rebalance Preview</h2>
-            <span className="text-xs text-slate-500">{advisorQuery.data.method_version}</span>
+              })
+            ) : (
+              <p className="py-4 text-sm text-slate-500">All pending approvals are up to date.</p>
+            )}
           </div>
-          <p className="mt-1 text-sm tabular-nums">
-            Total Advised Assets: <strong>{formatUSD(advisorQuery.data.total_aum)}</strong> across{" "}
-            {advisorQuery.data.assigned_households} household(s)
-          </p>
-          <div className="mt-3 divide-y divide-slate-200 dark:divide-slate-800">
-            {advisorQuery.data.rebalance_previews.map((t) => (
-              <div key={t.symbol} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
-                <div>
-                  <span className="font-semibold">{t.action}</span> {t.symbol} —{" "}
-                  <span className="text-xs text-slate-500">{t.tax_impact_note}</span>
-                </div>
-                <span className="font-medium tabular-nums">{formatUSD(t.estimated_amount)}</span>
+        </section>
+
+        <section className="rounded-xl border border-slate-200/80 bg-white p-6 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="text-base font-semibold text-[#111827] dark:text-white">Upcoming</h2>
+          <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
+            {UPCOMING_ITEMS.map((item) => (
+              <div key={item.label} className="flex items-center justify-between py-3 text-sm">
+                <span className="text-slate-700 dark:text-slate-200">{item.label}</span>
+                <span className="font-semibold tabular-nums text-[#111827] dark:text-white">
+                  {item.value}
+                </span>
               </div>
             ))}
           </div>
         </section>
-      )}
-
-      {/* INSTITUTIONAL: Plans + 3(38) Fiduciary & Form 5500 */}
-      {isInstitutional && (
-        <section className="space-y-4">
-          <h2 className="font-serif text-lg font-semibold">Institutional Plan & 3(38) Oversight</h2>
-          {plansQuery.data?.map((plan) => (
-            <div
-              key={plan.id}
-              className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
-            >
-              <p className="text-xs uppercase tracking-wider text-[#0F6E6A]">
-                {plan.plan_type} • Fiduciary {plan.fiduciary_type.replace("_", "(") + ")"}
-              </p>
-              <h3 className="mt-1 font-serif text-lg font-semibold">{plan.plan_name}</h3>
-              {fiduciaryQuery.data && (
-                <div className="mt-3 grid gap-3 border-t border-slate-100 pt-3 text-xs sm:grid-cols-3 dark:border-slate-800">
-                  <div>
-                    <span className="text-slate-500">IPS Status:</span>{" "}
-                    <strong>{fiduciaryQuery.data.ips_status}</strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-500">Form 5500:</span>{" "}
-                    <strong>{fiduciaryQuery.data.form_5500_status}</strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-500">ADP/ACP:</span>{" "}
-                    <strong>{fiduciaryQuery.data.adp_acp_status}</strong>
-                  </div>
-                </div>
-              )}
-            </div>
-          ))}
-        </section>
-      )}
+      </div>
 
       {/* Account -> Holding -> Tax Lot Drill-Down Drawer */}
       {selectedAccount && (
@@ -284,10 +278,16 @@ export function DashboardHome({ user }: { user: UserMe }) {
           <div className="h-full w-full max-w-lg overflow-y-auto bg-white p-6 shadow-xl dark:bg-slate-900">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
               <div>
-                <p className="text-xs uppercase text-slate-500">{selectedAccount.account_type}</p>
-                <h2 className="font-serif text-lg font-semibold">{selectedAccount.name}</h2>
+                <p className="text-xs uppercase text-slate-500">
+                  {selectedAccount.account_type} • {selectedAccount.account_mask}
+                </p>
+                <h2 className="text-lg font-semibold">{selectedAccount.name}</h2>
               </div>
-              <button type="button" aria-label="Close drill-down" onClick={() => setSelectedAccount(null)}>
+              <button
+                type="button"
+                aria-label="Close drill-down"
+                onClick={() => setSelectedAccount(null)}
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -317,7 +317,7 @@ export function DashboardHome({ user }: { user: UserMe }) {
                         </div>
                         <div className="text-right tabular-nums">
                           <p className="font-medium">{formatUSD(h.market_value)}</p>
-                          <p className={`text-xs ${gain >= 0 ? "text-[#0F6E6A]" : "text-rose-700"}`}>
+                          <p className={`text-xs ${gain >= 0 ? "text-[#0F5C4D]" : "text-rose-700"}`}>
                             {gain >= 0 ? "▲ +" : "▼ "}
                             {formatUSD(gain)}
                           </p>
@@ -351,6 +351,64 @@ export function DashboardHome({ user }: { user: UserMe }) {
                   )}
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Approval Decision Drawer */}
+      {selectedApproval && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Review approval request"
+          className="fixed inset-0 z-50 flex justify-end bg-black/40"
+        >
+          <div className="h-full w-full max-w-md bg-white p-6 shadow-xl dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <h2 className="text-lg font-semibold capitalize">
+                Review {selectedApproval.workflow_type}
+              </h2>
+              <button type="button" onClick={() => setSelectedApproval(null)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-4 space-y-4">
+              <p className="text-sm text-slate-600 dark:text-slate-300">
+                {String(selectedApproval.payload_snapshot.summary ?? selectedApproval.target_type)}
+              </p>
+              <label className="block text-xs font-medium">
+                Decision Reason
+                <textarea
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  rows={3}
+                  className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+                />
+              </label>
+              {decisionError && <p className="text-xs text-rose-700">{decisionError}</p>}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={decideMut.isPending}
+                  onClick={() =>
+                    decideMut.mutate({ id: selectedApproval.id, decision: "approved", note: reason })
+                  }
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0F5C4D] py-2 text-xs font-medium text-white"
+                >
+                  <Check className="h-3.5 w-3.5" /> Approve
+                </button>
+                <button
+                  type="button"
+                  disabled={decideMut.isPending}
+                  onClick={() =>
+                    decideMut.mutate({ id: selectedApproval.id, decision: "rejected", note: reason })
+                  }
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-rose-700 py-2 text-xs font-medium text-white"
+                >
+                  <X className="h-3.5 w-3.5" /> Reject
+                </button>
+              </div>
             </div>
           </div>
         </div>

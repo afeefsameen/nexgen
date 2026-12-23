@@ -55,7 +55,7 @@ describe("Phase 0B UI Shell & Standard States", () => {
       </AppShell>,
     );
     expect(screen.getByLabelText("Switch workspace")).toBeInTheDocument();
-    expect(screen.getByText("Wealth Overview")).toBeInTheDocument();
+    expect(screen.getByText("Wealth dashboard")).toBeInTheDocument();
   });
 
   it("disables self-approval on own request", async () => {

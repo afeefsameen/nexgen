@@ -1,55 +1,35 @@
-import {
-  Activity,
-  Briefcase,
-  Building2,
-  CheckSquare,
-  Command,
-  FileText,
-  FolderLock,
-  Home,
-  Landmark,
-  LogOut,
-  Menu,
-  Moon,
-  ShieldCheck,
-  Sun,
-  User,
-  X,
-} from "lucide-react";
+import { LogOut, Menu, Moon, Search, Sun, X } from "lucide-react";
 import { ReactNode, useEffect, useState } from "react";
 import type { UserGroup, UserMe } from "../../api/client";
 
-export type NavRoute = "home" | "documents" | "tax" | "approvals" | "audit" | "jobs";
+export type NavRoute =
+  | "home"
+  | "tax"
+  | "retirement"
+  | "participant"
+  | "advisor"
+  | "documents"
+  | "messages"
+  | "reports"
+  | "approvals"
+  | "audit"
+  | "jobs";
 
 interface NavItem {
   id: NavRoute;
   label: string;
-  icon: typeof Home;
 }
 
-const NAV_BY_GROUP: Record<UserGroup, NavItem[]> = {
-  individual: [
-    { id: "home", label: "Wealth Overview", icon: Home },
-    { id: "documents", label: "Document Vault", icon: FolderLock },
-    { id: "tax", label: "Tax, Estate & Giving", icon: Landmark },
-    { id: "approvals", label: "Requests & Approvals", icon: CheckSquare },
-    { id: "audit", label: "Activity Log", icon: FileText },
-  ],
-  institutional: [
-    { id: "home", label: "Plan & Fiduciary Health", icon: Building2 },
-    { id: "documents", label: "Plan Documents", icon: FolderLock },
-    { id: "approvals", label: "Plan Approvals", icon: CheckSquare },
-    { id: "audit", label: "Compliance & Audit", icon: ShieldCheck },
-  ],
-  internal: [
-    { id: "home", label: "Advisor Workstation", icon: Briefcase },
-    { id: "documents", label: "Document Vault", icon: FolderLock },
-    { id: "tax", label: "Tax & Estate", icon: Landmark },
-    { id: "approvals", label: "Approvals Queue", icon: CheckSquare },
-    { id: "audit", label: "Audit Trail", icon: ShieldCheck },
-    { id: "jobs", label: "Background Jobs", icon: Activity },
-  ],
-};
+const SIDEBAR_NAV: NavItem[] = [
+  { id: "home", label: "Wealth dashboard" },
+  { id: "tax", label: "Tax, estate and giving" },
+  { id: "retirement", label: "Retirement plans" },
+  { id: "participant", label: "Participant and education" },
+  { id: "advisor", label: "Advisor workstation" },
+  { id: "documents", label: "Documents" },
+  { id: "messages", label: "Messages" },
+  { id: "reports", label: "Reports" },
+];
 
 export function AppShell({
   user,
@@ -57,6 +37,8 @@ export function AppShell({
   onNavigate,
   onSwitchWorkspace,
   onLogout,
+  searchQuery,
+  onSearchChange,
   children,
 }: {
   user: UserMe;
@@ -64,147 +46,42 @@ export function AppShell({
   onNavigate: (r: NavRoute) => void;
   onSwitchWorkspace: (g: UserGroup) => void;
   onLogout: () => void;
+  searchQuery?: string;
+  onSearchChange?: (q: string) => void;
   children: ReactNode;
 }) {
   const [dark, setDark] = useState(false);
-  const [dense, setDense] = useState(user.active_user_group === "internal");
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [cmdOpen, setCmdOpen] = useState(false);
-  const [cmdQuery, setCmdQuery] = useState("");
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
   }, [dark]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setCmdOpen((v) => !v);
-      }
-      if (e.key === "Escape") {
-        setCmdOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  const navItems = NAV_BY_GROUP[user.active_user_group] ?? NAV_BY_GROUP.individual;
-  const filteredCmd = navItems.filter((n) =>
-    n.label.toLowerCase().includes(cmdQuery.trim().toLowerCase()),
-  );
-
   return (
-    <div className="min-h-screen bg-[#F3F6F8] text-[#14213D] dark:bg-[#0B1220] dark:text-[#F3F6F8]">
-      {/* Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 sm:px-6">
-          <div className="flex items-center gap-3">
+    <div className="flex min-h-screen bg-[#F4F6F5] text-[#111827] dark:bg-[#0B1220] dark:text-[#F3F6F8]">
+      {/* Left Deep-Forest Sidebar */}
+      <aside
+        className={`${
+          mobileOpen ? "fixed inset-y-0 left-0 z-40 flex" : "hidden lg:flex"
+        } w-64 shrink-0 flex-col justify-between bg-[#0B3B31] px-4 py-6 text-white`}
+      >
+        <div>
+          <div className="flex items-center justify-between px-2">
+            <span className="text-lg font-semibold tracking-tight text-white">
+              Nexgile WealthAgent
+            </span>
             <button
               type="button"
-              aria-label="Toggle navigation"
-              onClick={() => setMobileOpen((v) => !v)}
-              className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 lg:hidden dark:text-slate-300 dark:hover:bg-slate-800"
+              aria-label="Close navigation"
+              onClick={() => setMobileOpen(false)}
+              className="rounded p-1 text-white/70 hover:text-white lg:hidden"
             >
-              {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-            </button>
-            <div className="flex items-center gap-2">
-              <div className="flex h-7 w-7 items-center justify-center rounded-md bg-[#14213D] text-xs font-semibold text-white">
-                N
-              </div>
-              <span className="font-serif text-base font-semibold tracking-tight">
-                Nexgile-WealthAgent
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 sm:gap-3">
-            <button
-              type="button"
-              onClick={() => setCmdOpen(true)}
-              className="hidden items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-500 hover:border-slate-300 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-            >
-              <Command className="h-3.5 w-3.5" />
-              <span>Search</span>
-              <kbd className="rounded bg-white px-1.5 py-0.5 text-[10px] shadow-xs dark:bg-slate-900">
-                Ctrl+K
-              </kbd>
-            </button>
-
-            {user.available_user_groups.length > 1 && (
-              <label className="flex items-center gap-1.5 text-xs">
-                <span className="sr-only">Workspace</span>
-                <select
-                  aria-label="Switch workspace"
-                  value={user.active_user_group}
-                  onChange={(e) => onSwitchWorkspace(e.target.value as UserGroup)}
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-[#14213D] dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                >
-                  {user.available_user_groups.map((g) => (
-                    <option key={g} value={g}>
-                      {g.charAt(0).toUpperCase() + g.slice(1)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-
-            {user.active_user_group === "internal" && (
-              <button
-                type="button"
-                onClick={() => setDense((d) => !d)}
-                className="hidden rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium sm:inline-block dark:border-slate-700"
-              >
-                {dense ? "Dense: On" : "Dense: Off"}
-              </button>
-            )}
-
-            <button
-              type="button"
-              aria-label="Toggle dark mode"
-              onClick={() => setDark((d) => !d)}
-              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={onLogout}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Sign out</span>
+              <X className="h-5 w-5" />
             </button>
           </div>
-        </div>
-      </header>
 
-      <div className="mx-auto flex max-w-7xl gap-6 px-4 py-6 sm:px-6">
-        {/* Sidebar Navigation */}
-        <aside
-          className={`${
-            mobileOpen ? "fixed inset-y-14 left-0 z-20 w-64 bg-white p-4 shadow-lg dark:bg-slate-900" : "hidden"
-          } lg:block lg:w-60 lg:shrink-0`}
-        >
-          <div className="mb-4 rounded-xl border border-slate-200/80 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#0F6E6A]/15 text-[#0F6E6A] dark:text-teal-300">
-                <User className="h-4 w-4" />
-              </div>
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium">{user.full_name}</p>
-                <p className="truncate text-xs text-slate-500 capitalize">
-                  {user.active_user_group} portal
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <nav aria-label="Primary navigation" className="space-y-1">
-            {navItems.map((item) => {
-              const Icon = item.icon;
+          <nav aria-label="Primary navigation" className="mt-7 space-y-1">
+            {SIDEBAR_NAV.map((item) => {
               const active = route === item.id;
               return (
                 <button
@@ -214,70 +91,105 @@ export function AppShell({
                     onNavigate(item.id);
                     setMobileOpen(false);
                   }}
-                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                  className={`block w-full rounded-lg px-3.5 py-2.5 text-left text-sm transition ${
                     active
-                      ? "bg-[#14213D] text-white dark:bg-[#0F6E6A]"
-                      : "text-slate-700 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800"
+                      ? "bg-[#1A5246] font-medium text-white"
+                      : "text-white/75 hover:bg-white/10 hover:text-white"
                   }`}
                 >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span>{item.label}</span>
+                  {item.label}
                 </button>
               );
             })}
           </nav>
-        </aside>
+        </div>
 
-        {/* Main Content */}
-        <main className={`min-w-0 flex-1 ${dense ? "space-y-4" : "space-y-6"}`}>{children}</main>
-      </div>
+        {/* Footer Controls */}
+        <div className="space-y-3 border-t border-white/15 pt-4 text-xs">
+          <div className="px-2">
+            <p className="truncate font-medium text-white">{user.full_name}</p>
+            <p className="truncate text-white/60 capitalize">{user.active_user_group} workspace</p>
+          </div>
 
-      {/* Command Palette (Ctrl/Cmd+K) */}
-      {cmdOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Command palette"
-          className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 pt-24 px-4"
-        >
-          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
-            <div className="flex items-center border-b border-slate-200 px-3 dark:border-slate-800">
-              <Command className="h-4 w-4 text-slate-400" />
-              <input
-                autoFocus
-                value={cmdQuery}
-                onChange={(e) => setCmdQuery(e.target.value)}
-                placeholder="Jump to workspace view..."
-                className="w-full bg-transparent px-3 py-3 text-sm outline-none"
-              />
+          {user.available_user_groups.length > 1 && (
+            <div className="px-2">
+              <select
+                aria-label="Switch workspace"
+                value={user.active_user_group}
+                onChange={(e) => onSwitchWorkspace(e.target.value as UserGroup)}
+                className="w-full rounded-md border border-white/20 bg-[#14473C] px-2 py-1.5 text-xs text-white outline-none"
+              >
+                {user.available_user_groups.map((g) => (
+                  <option key={g} value={g}>
+                    {g.charAt(0).toUpperCase() + g.slice(1)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between px-2 pt-1">
+            <button
+              type="button"
+              aria-label="Toggle dark mode"
+              onClick={() => setDark((d) => !d)}
+              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-white/75 hover:bg-white/10 hover:text-white"
+            >
+              {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+              <span>{dark ? "Light" : "Dark"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onLogout}
+              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-white/75 hover:bg-white/10 hover:text-white"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Sign out</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Mobile menu trigger + Top Search/Action bar */}
+        <div className="mx-auto w-full max-w-6xl px-5 pt-6 sm:px-8">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={() => setCmdOpen(false)}
-                className="text-xs text-slate-500 hover:text-slate-800"
+                aria-label="Toggle navigation"
+                onClick={() => setMobileOpen(true)}
+                className="rounded-lg border border-slate-300 bg-white p-2 text-slate-700 lg:hidden dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
               >
-                Esc
+                <Menu className="h-4 w-4" />
               </button>
+              <div id="page-header-slot" />
             </div>
-            <div className="p-2">
-              {filteredCmd.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    onNavigate(item.id);
-                    setCmdOpen(false);
-                    setCmdQuery("");
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  <item.icon className="h-4 w-4 text-[#0F6E6A]" />
-                  <span>{item.label}</span>
-                </button>
-              ))}
+
+            <div className="flex items-center gap-3">
+              <div className="relative flex-1 sm:w-64">
+                <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+                <input
+                  value={searchQuery ?? ""}
+                  onChange={(e) => onSearchChange?.(e.target.value)}
+                  placeholder="Search accounts, goals, documents"
+                  className="w-full rounded-lg border border-slate-200 bg-white py-2 pr-3 pl-9 text-sm text-slate-800 placeholder:text-slate-400 outline-none focus:border-[#0B3B31] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate("messages")}
+                className="shrink-0 rounded-lg bg-[#0F5C4D] px-4 py-2 text-sm font-medium text-white shadow-2xs transition hover:bg-[#0B493D]"
+              >
+                Message advisor
+              </button>
             </div>
           </div>
         </div>
-      )}
+
+        <main className="mx-auto w-full max-w-6xl flex-1 px-5 py-6 sm:px-8">{children}</main>
+      </div>
     </div>
   );
 }
