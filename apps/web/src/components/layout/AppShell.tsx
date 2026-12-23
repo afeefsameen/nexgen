@@ -50,7 +50,7 @@ export function AppShell({
   onSearchChange?: (q: string) => void;
   children: ReactNode;
 }) {
-  const [dark, setDark] = useState(false);
+  const [dark, setDark] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
