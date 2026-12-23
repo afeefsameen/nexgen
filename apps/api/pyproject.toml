@@ -1,0 +1,53 @@
+[project]
+name = "nexgile-api"
+version = "0.1.0"
+description = "Nexgile-WealthAgent FastAPI modular monolith backend"
+requires-python = ">=3.13"
+dependencies = [
+    "alembic>=1.14.0,<2.0.0",
+    "aiosqlite>=0.20.0,<1.0.0",
+    "apscheduler>=3.10.4,<4.0.0",
+    "cryptography>=44.0.0,<47.0.0",
+    "fastapi>=0.115.6,<1.0.0",
+    "pydantic>=2.10.4,<3.0.0",
+    "pydantic-settings>=2.7.0,<3.0.0",
+    "sqlalchemy[asyncio]>=2.0.36,<3.0.0",
+    "uvicorn[standard]>=0.32.1,<1.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "httpx>=0.28.1,<1.0.0",
+    "mypy>=1.14.1,<2.0.0",
+    "pytest>=8.3.4,<10.0.0",
+    "pytest-asyncio>=0.25.0,<2.0.0",
+    "ruff>=0.8.6,<1.0.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/nexgile_api"]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+mypy_path = "src"
+plugins = ["pydantic.mypy"]
+exclude = ["alembic/"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["src"]
+python_files = ["test_*.py"]
