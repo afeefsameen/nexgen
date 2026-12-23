@@ -120,7 +120,7 @@ export function DashboardHome({
       </div>
 
       {/* Row 1: Deep Indigo Net-Worth Card + Asset Allocation Donut */}
-      <div className="grid gap-5 lg:grid-cols-12">
+      <div className="animate-section grid gap-5 lg:grid-cols-12">
         <section className="flex flex-col justify-between rounded-2xl bg-gradient-to-br from-[#1C175C] to-[#120F40] p-6 text-white shadow-sm lg:col-span-7">
           <div>
             <p className="text-sm text-indigo-200/80">Total net worth</p>
@@ -212,7 +212,7 @@ export function DashboardHome({
       </div>
 
       {/* Row 2: 3 Pastel KPI Cards */}
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="animate-section animate-delay-1 grid gap-4 sm:grid-cols-3">
         <div className="rounded-2xl bg-[#E3F5EC] p-5 dark:bg-emerald-950/40">
           <p className="text-xs font-medium text-emerald-900/80 dark:text-emerald-200">
             Year-to-date return
@@ -255,7 +255,7 @@ export function DashboardHome({
       </div>
 
       {/* Row 3: Accounts, Needs your approval, Upcoming */}
-      <div className="grid gap-5 lg:grid-cols-3">
+      <div className="animate-section animate-delay-2 grid gap-5 lg:grid-cols-3">
         <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
           <h2 className="text-base font-semibold">Accounts</h2>
           {accountsQuery.isLoading ? (
@@ -342,8 +342,8 @@ export function DashboardHome({
 
       {/* Account -> Holding -> Tax Lot Drill-Down Drawer */}
       {selectedAccount && (
-        <div role="dialog" aria-modal="true" aria-label="Account drill-down" className="fixed inset-0 z-50 flex justify-end bg-black/40">
-          <div className="h-full w-full max-w-lg overflow-y-auto bg-white p-6 shadow-xl dark:bg-slate-900">
+        <div role="dialog" aria-modal="true" aria-label="Account drill-down" className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-[1px]">
+          <div className="animate-drawer h-full w-full max-w-lg overflow-y-auto bg-white p-6 shadow-xl dark:bg-slate-900">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
               <div>
                 <p className="text-xs uppercase text-slate-500">
@@ -416,8 +416,8 @@ export function DashboardHome({
 
       {/* Approval Decision Drawer */}
       {selectedApproval && (
-        <div role="dialog" aria-modal="true" aria-label="Review approval request" className="fixed inset-0 z-50 flex justify-end bg-black/40">
-          <div className="h-full w-full max-w-md bg-white p-6 shadow-xl dark:bg-slate-900">
+        <div role="dialog" aria-modal="true" aria-label="Review approval request" className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-[1px]">
+          <div className="animate-drawer h-full w-full max-w-md bg-white p-6 shadow-xl dark:bg-slate-900">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
               <h2 className="text-lg font-semibold capitalize">Review {selectedApproval.workflow_type}</h2>
               <button type="button" onClick={() => setSelectedApproval(null)}>

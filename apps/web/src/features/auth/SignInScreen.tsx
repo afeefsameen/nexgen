@@ -46,7 +46,7 @@ export function SignInScreen({
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-[#F5F6FA] px-4 dark:bg-[#0B1220]">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200/90 bg-white p-8 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <div className="animate-section w-full max-w-md rounded-2xl border border-slate-200/90 bg-white p-8 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#131147] text-white">
             <Shield className="h-5 w-5" />

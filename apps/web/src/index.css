@@ -19,3 +19,52 @@
     font-variant-numeric: tabular-nums;
   }
 }
+
+@keyframes sectionEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes drawerEnter {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-section {
+  animation: sectionEnter 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-delay-1 {
+  animation-delay: 50ms;
+}
+
+.animate-delay-2 {
+  animation-delay: 110ms;
+}
+
+.animate-delay-3 {
+  animation-delay: 170ms;
+}
+
+.animate-drawer {
+  animation: drawerEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-section,
+  .animate-drawer {
+    animation: none !important;
+  }
+}
