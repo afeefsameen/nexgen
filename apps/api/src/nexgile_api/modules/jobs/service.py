@@ -6,13 +6,14 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from nexgile_api.core.context import context_scope, get_context
 from nexgile_api.core.errors import NotFoundError, TenantContextError, ValidationError
+from nexgile_api.core.repository import ScopedRepository
 from nexgile_api.modules.jobs.models import BackgroundJob
 
-JobHandler = Callable[[AsyncSession, dict[str, Any]], Awaitable[None]]
+JobHandler = Callable[[ScopedRepository, dict[str, Any]], Awaitable[None]]
 _JOB_REGISTRY: dict[str, JobHandler] = {}
 
 
@@ -22,7 +23,7 @@ def register_job_handler(job_type: str, handler: JobHandler) -> None:
 
 
 async def enqueue_job(
-    session: AsyncSession,
+    repo: ScopedRepository,
     *,
     job_type: str,
     payload: dict[str, Any] | None = None,
@@ -40,19 +41,19 @@ async def enqueue_job(
         payload=payload or {},
         attempts=0,
     )
-    session.add(job)
-    await session.flush()
+    repo.add(job)
+    await repo.flush()
     return job
 
 
-async def execute_job(session: AsyncSession, *, job_id: UUID) -> BackgroundJob:
+async def execute_job(repo: ScopedRepository, *, job_id: UUID) -> BackgroundJob:
     """Execute a persisted job inside its stored firm_id and user_id context."""
     ctx = get_context()
     if ctx.firm_id is None:
         raise TenantContextError("execute_job requires firm_id in ExecutionContext")
 
-    job = (
-        await session.execute(
+    job: BackgroundJob | None = (
+        await repo.execute(
             select(BackgroundJob).where(
                 BackgroundJob.firm_id == ctx.firm_id,
                 BackgroundJob.id == job_id,
@@ -70,7 +71,7 @@ async def execute_job(session: AsyncSession, *, job_id: UUID) -> BackgroundJob:
     job.attempts += 1
     job.started_at = datetime.now(UTC)
     job.error_message = None
-    await session.flush()
+    await repo.flush()
 
     try:
         with context_scope(
@@ -79,7 +80,7 @@ async def execute_job(session: AsyncSession, *, job_id: UUID) -> BackgroundJob:
             roles=ctx.roles,
             request_id=f"job:{job.id}",
         ):
-            await handler(session, job.payload)
+            await handler(repo, job.payload)
         job.status = "completed"
         job.finished_at = datetime.now(UTC)
     except Exception as exc:
@@ -87,7 +88,7 @@ async def execute_job(session: AsyncSession, *, job_id: UUID) -> BackgroundJob:
         job.error_message = str(exc)[:2000]
         job.finished_at = datetime.now(UTC)
 
-    await session.flush()
+    await repo.flush()
     return job
 
 

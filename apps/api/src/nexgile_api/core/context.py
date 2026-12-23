@@ -19,6 +19,7 @@ class ExecutionContext:
     authorized_plan_ids: frozenset[UUID] = field(default_factory=frozenset)
     authorized_participant_ids: frozenset[UUID] = field(default_factory=frozenset)
     is_firm_wide_compliance: bool = False
+    is_auth_service: bool = False
     request_id: str | None = None
 
 
@@ -66,6 +67,7 @@ def context_scope(
     authorized_plan_ids: frozenset[UUID] | set[UUID] | None = None,
     authorized_participant_ids: frozenset[UUID] | set[UUID] | None = None,
     is_firm_wide_compliance: bool = False,
+    is_auth_service: bool = False,
     request_id: str | None = None,
 ) -> Iterator[ExecutionContext]:
     """Bind an execution context and always reset on exit."""
@@ -78,10 +80,16 @@ def context_scope(
         authorized_plan_ids=frozenset(authorized_plan_ids or ()),
         authorized_participant_ids=frozenset(authorized_participant_ids or ()),
         is_firm_wide_compliance=is_firm_wide_compliance,
+        is_auth_service=is_auth_service,
         request_id=request_id,
     )
     token = _ctx_var.set(ctx)
     try:
         yield ctx
     finally:
-        _ctx_var.reset(token)
+        reset_context(token)
+
+
+def reset_context(token: contextvars.Token[ExecutionContext | None]) -> None:
+    """Restore the previous execution context."""
+    _ctx_var.reset(token)

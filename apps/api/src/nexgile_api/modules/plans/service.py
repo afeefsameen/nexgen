@@ -1,14 +1,16 @@
 """Narrowly scoped plan queries: aggregate-only, no-balance census, and aggregation check."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from nexgile_api.core.context import get_context
 from nexgile_api.core.errors import PermissionDeniedError, TenantContextError
+from nexgile_api.core.repository import ScopedRepository
 from nexgile_api.modules.households.models import HouseholdMembership
 from nexgile_api.modules.plans.models import Participant, PlanSponsorRole
 
@@ -36,7 +38,7 @@ class ParticipantCensusRow:
 
 
 async def get_plan_aggregate_metrics(
-    session: AsyncSession,
+    repo: ScopedRepository,
     *,
     plan_id: UUID,
 ) -> PlanAggregateMetrics:
@@ -51,7 +53,7 @@ async def get_plan_aggregate_metrics(
         PlanSponsorRole.plan_id == plan_id,
         PlanSponsorRole.user_id == ctx.user_id,
     )
-    sponsor_role = (await session.execute(sponsor_stmt)).scalar_one_or_none()
+    sponsor_role = (await repo.execute(sponsor_stmt)).scalar_one_or_none()
     if sponsor_role is None and "compliance_officer" not in ctx.roles:
         raise PermissionDeniedError("Not authorized to view plan aggregate metrics")
 
@@ -62,7 +64,8 @@ async def get_plan_aggregate_metrics(
         Participant.firm_id == ctx.firm_id,
         Participant.plan_id == plan_id,
     )
-    count_val, total_val = (await session.execute(agg_stmt)).one()
+    agg_row: Any = (await repo.execute(agg_stmt)).one()
+    count_val, total_val = agg_row
     participant_count = int(count_val or 0)
 
     if participant_count < MIN_AGGREGATE_GROUP_SIZE:
@@ -82,7 +85,7 @@ async def get_plan_aggregate_metrics(
 
 
 async def get_plan_census(
-    session: AsyncSession,
+    repo: ScopedRepository,
     *,
     plan_id: UUID,
 ) -> list[ParticipantCensusRow]:
@@ -96,7 +99,7 @@ async def get_plan_census(
         PlanSponsorRole.plan_id == plan_id,
         PlanSponsorRole.user_id == ctx.user_id,
     )
-    sponsor_role = (await session.execute(sponsor_stmt)).scalar_one_or_none()
+    sponsor_role = (await repo.execute(sponsor_stmt)).scalar_one_or_none()
     if sponsor_role is None:
         raise PermissionDeniedError("Not authorized to view plan census")
 
@@ -108,7 +111,7 @@ async def get_plan_census(
         Participant.firm_id == ctx.firm_id,
         Participant.plan_id == plan_id,
     )
-    rows = (await session.execute(census_stmt)).all()
+    rows: Sequence[Any] = (await repo.execute(census_stmt)).all()
     return [
         ParticipantCensusRow(
             participant_id=row[0],
@@ -120,7 +123,7 @@ async def get_plan_census(
 
 
 async def get_household_aggregatable_participants(
-    session: AsyncSession,
+    repo: ScopedRepository,
     *,
     household_id: UUID,
 ) -> list[Participant]:
@@ -143,4 +146,4 @@ async def get_household_aggregatable_participants(
             Participant.allow_household_aggregation.is_(True),
         )
     )
-    return list((await session.execute(stmt)).scalars().all())
+    return list((await repo.execute(stmt)).scalars().all())

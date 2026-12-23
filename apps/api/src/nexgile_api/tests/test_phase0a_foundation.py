@@ -18,9 +18,10 @@ from nexgile_api.adapters.notifications import LogEmailAdapter, LogSMSAdapter
 from nexgile_api.adapters.storage import LocalStorageAdapter
 from nexgile_api.core.cache import InMemoryCache, InMemoryRateLimiter
 from nexgile_api.core.context import context_scope
-from nexgile_api.core.db import Base, create_engine_and_sessionmaker
+from nexgile_api.core.db import Base, NexgileAsyncSession, create_engine_and_sessionmaker
 from nexgile_api.core.decimal_utils import MoneyDecimal
 from nexgile_api.core.errors import PermissionDeniedError, TenantContextError, ValidationError
+from nexgile_api.core.repository import ScopedRepository
 from nexgile_api.core.triggers import apply_sqlite_triggers
 from nexgile_api.modules.advisor import models as _advisor_models  # noqa: F401
 from nexgile_api.modules.approvals.models import Approval, ApprovalDecision
@@ -50,7 +51,7 @@ from nexgile_api.modules.plans.service import (
 @pytest.fixture
 async def db_env(
     tmp_path: Path,
-) -> AsyncIterator[tuple[AsyncEngine, async_sessionmaker[AsyncSession]]]:
+) -> AsyncIterator[tuple[AsyncEngine, async_sessionmaker[NexgileAsyncSession]]]:
     """Create an isolated SQLite DB with all tables, FKs, and triggers."""
     db_file = tmp_path / "test_phase0a.db"
     engine, factory = create_engine_and_sessionmaker(f"sqlite+aiosqlite:///{db_file}")
@@ -289,6 +290,7 @@ async def test_participant_aggregation_defaults_false_and_plan_scopes(
         )
 
     async with factory() as session:
+        repo = ScopedRepository(session)
         with context_scope(
             firm_id=firm_id,
             user_id=u2_id,
@@ -296,16 +298,16 @@ async def test_participant_aggregation_defaults_false_and_plan_scopes(
             authorized_plan_ids={plan_id},
         ):
             agg_parts = await get_household_aggregatable_participants(
-                session, household_id=hh_id
+                repo, household_id=hh_id
             )
             assert agg_parts == []
 
-            metrics = await get_plan_aggregate_metrics(session, plan_id=plan_id)
+            metrics = await get_plan_aggregate_metrics(repo, plan_id=plan_id)
             assert metrics.participant_count == 1
             assert metrics.suppressed is True
             assert metrics.total_vested_balance is None
 
-            census = await get_plan_census(session, plan_id=plan_id)
+            census = await get_plan_census(repo, plan_id=plan_id)
             assert len(census) == 1
             assert census[0].employment_status == "active"
 
@@ -313,7 +315,7 @@ async def test_participant_aggregation_defaults_false_and_plan_scopes(
             context_scope(firm_id=firm_id, user_id=u1_id, authorized_plan_ids={plan_id}),
             pytest.raises(PermissionDeniedError),
         ):
-            await get_plan_aggregate_metrics(session, plan_id=plan_id)
+            await get_plan_aggregate_metrics(repo, plan_id=plan_id)
 
 
 async def test_local_storage_versioning_and_permission_check(
@@ -340,13 +342,14 @@ async def test_local_storage_versioning_and_permission_check(
         storage.get_bytes("../../etc/passwd")
 
     async with factory() as session:
+        repo = ScopedRepository(session)
         with context_scope(
             firm_id=firm_id,
             user_id=u1_id,
             authorized_household_ids={hh_id},
         ):
             doc, v1 = await create_document_with_version(
-                session,
+                repo,
                 storage,
                 title="IPS Statement",
                 filename="ips.pdf",
@@ -355,7 +358,7 @@ async def test_local_storage_versioning_and_permission_check(
                 household_id=hh_id,
             )
             v2 = await add_document_version(
-                session,
+                repo,
                 storage,
                 document_id=doc.id,
                 filename="ips.pdf",
@@ -366,12 +369,12 @@ async def test_local_storage_versioning_and_permission_check(
             assert v2.version_number == 2
 
             ver, content = await download_document_version(
-                session, storage, document_id=doc.id, version_number=2
+                repo, storage, document_id=doc.id, version_number=2
             )
             assert ver.sha256 == v2.sha256
             assert content == b"version-2-bytes"
             doc_id = doc.id
-            await session.commit()
+            await repo.commit()
 
         # Unauthorized user u2 (not in hh_id) cannot see or download the document
         from nexgile_api.core.errors import NotFoundError
@@ -381,7 +384,7 @@ async def test_local_storage_versioning_and_permission_check(
             pytest.raises((PermissionDeniedError, NotFoundError)),
         ):
             await download_document_version(
-                session, storage, document_id=doc_id, version_number=2
+                repo, storage, document_id=doc_id, version_number=2
             )
 
 
@@ -396,7 +399,7 @@ async def test_background_jobs_context_failure_and_retry(
 
     calls = 0
 
-    async def flaky_handler(_session: AsyncSession, payload: dict[str, Any]) -> None:
+    async def flaky_handler(_repo: ScopedRepository, payload: dict[str, Any]) -> None:
         nonlocal calls
         calls += 1
         if payload.get("fail_first") and calls == 1:
@@ -405,21 +408,22 @@ async def test_background_jobs_context_failure_and_retry(
     register_job_handler("test_flaky", flaky_handler)
 
     async with factory() as session:
+        repo = ScopedRepository(session)
         with context_scope(firm_id=firm_id, user_id=u1_id):
             job = await enqueue_job(
-                session, job_type="test_flaky", payload={"fail_first": True}
+                repo, job_type="test_flaky", payload={"fail_first": True}
             )
-            failed = await execute_job(session, job_id=job.id)
+            failed = await execute_job(repo, job_id=job.id)
             assert failed.status == "failed"
             assert failed.attempts == 1
             assert "transient error" in (failed.error_message or "")
 
-            retried = await execute_job(session, job_id=job.id)
+            retried = await execute_job(repo, job_id=job.id)
             assert retried.status == "completed"
             assert retried.attempts == 2
 
             retried.status = "running"
-            await session.commit()
+            await repo.commit()
 
     recovered = await mark_interrupted_jobs(engine)
     assert recovered == 1

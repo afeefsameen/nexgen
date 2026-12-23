@@ -13,8 +13,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from nexgile_api.core.context import context_scope
-from nexgile_api.core.db import Base, create_engine_and_sessionmaker
+from nexgile_api.core.db import Base, NexgileAsyncSession, create_engine_and_sessionmaker
 from nexgile_api.core.errors import PermissionDeniedError, TenantContextError
+from nexgile_api.core.repository import ScopedRepository
 from nexgile_api.core.triggers import apply_sqlite_triggers
 from nexgile_api.modules.advisor.models import AdvisorTeam, AdvisorTeamMembership
 from nexgile_api.modules.approvals.models import Approval, ApprovalDecision
@@ -40,7 +41,7 @@ from nexgile_api.modules.plans.models import (
 @pytest.fixture
 async def db_env(
     tmp_path: Path,
-) -> AsyncIterator[tuple[AsyncEngine, async_sessionmaker[AsyncSession]]]:
+) -> AsyncIterator[tuple[AsyncEngine, async_sessionmaker[NexgileAsyncSession]]]:
     db_file = tmp_path / "test_scoping.db"
     engine, factory = create_engine_and_sessionmaker(f"sqlite+aiosqlite:///{db_file}")
     async with engine.begin() as conn:
@@ -595,7 +596,8 @@ async def test_reads_session_get_bulk_and_raw_sql_for_all_models(
             assert await session.get(DocumentObject, data["doc_b1"]) is None
             assert await session.get(EffectiveDatedConfig, data["cfg_b1"]) is None
             assert await session.get(BackgroundJob, data["job_b1"]) is None
-            assert await session.get(AuthSession, data["sess_b1"]) is None
+            with pytest.raises(PermissionDeniedError):
+                await session.get(AuthSession, data["sess_b1"])
 
             # Authorized reads succeed
             assert await session.get(Household, data["hh_a1"]) is not None
@@ -605,7 +607,9 @@ async def test_reads_session_get_bulk_and_raw_sql_for_all_models(
             # List queries across all tenant-owned models return only Firm A / authorized rows
             assert len((await session.execute(select(User))).scalars().all()) == 2
             assert len((await session.execute(select(UserRole))).scalars().all()) == 1
-            assert len((await session.execute(select(AuthSession))).scalars().all()) == 1
+            # AuthSession is unreachable by non-auth code
+            with pytest.raises(PermissionDeniedError):
+                await session.execute(select(AuthSession))
             assert len((await session.execute(select(AdvisorTeam))).scalars().all()) == 1
             assert len((await session.execute(select(AdvisorTeamMembership))).scalars().all()) == 1
             assert len((await session.execute(select(Household))).scalars().all()) == 1
@@ -631,10 +635,12 @@ async def test_reads_session_get_bulk_and_raw_sql_for_all_models(
                 update(Household).where(Household.id == data["hh_a2"]).values(tier="tampered")
             )
             assert getattr(res_upd, "rowcount", None) == 0
-            res_del = await session.execute(
-                delete(Plan).where(Plan.id == data["plan_b1"])
+            res_del_hh = await session.execute(
+                delete(Household).where(Household.id == data["hh_a2"])
             )
-            assert getattr(res_del, "rowcount", None) == 0
+            assert getattr(res_del_hh, "rowcount", None) == 0
+            with pytest.raises(PermissionDeniedError):
+                await session.execute(delete(Plan).where(Plan.id == data["plan_b1"]))
 
 
 async def test_writes_blocked_across_firms_households_and_plans(
@@ -648,6 +654,7 @@ async def test_writes_blocked_across_firms_households_and_plans(
         with context_scope(
             firm_id=data["firm_a"],
             user_id=data["u_a1"],
+            roles={"firm_admin"},
             authorized_household_ids={data["hh_a1"]},
             authorized_plan_ids={data["plan_a1"]},
         ):
@@ -695,8 +702,9 @@ async def test_preauth_narrow_lookups(
     data = await _seed_raw(engine)
 
     async with factory() as session:
+        repo = ScopedRepository(session)
         login_res = await lookup_user_for_login(
-            session, firm_slug="alpha", verified_email="a1@alpha.test"
+            repo, firm_slug="alpha", verified_email="a1@alpha.test"
         )
         assert login_res is not None
         assert login_res.firm_id == data["firm_a"]
@@ -705,11 +713,11 @@ async def test_preauth_narrow_lookups(
 
         # Wrong firm_slug for email returns None
         wrong_firm = await lookup_user_for_login(
-            session, firm_slug="beta", verified_email="a1@alpha.test"
+            repo, firm_slug="beta", verified_email="a1@alpha.test"
         )
         assert wrong_firm is None
 
-        sess_res = await lookup_session_by_token(session, token_hash="hash-a1")
+        sess_res = await lookup_session_by_token(repo, token_hash="hash-a1")
         assert sess_res is not None
         assert sess_res.firm_id == data["firm_a"]
         assert sess_res.mfa_verified is True

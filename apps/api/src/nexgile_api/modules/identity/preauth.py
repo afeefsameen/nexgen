@@ -6,12 +6,13 @@ return only the minimal fields required to establish ExecutionContext.
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from nexgile_api.core.context import _preauth_lookup_scope
+from nexgile_api.core.repository import ScopedRepository
 from nexgile_api.modules.identity.models import AuthSession, Firm, User, UserRole
 
 
@@ -38,15 +39,15 @@ class SessionLookupResult:
 
 
 async def lookup_user_for_login(
-    session: AsyncSession,
+    repo: ScopedRepository,
     *,
     firm_slug: str,
     verified_email: str,
 ) -> LoginLookupResult | None:
     """Resolve user and firm_id from a verified OIDC email and requested firm_slug."""
     with _preauth_lookup_scope():
-        firm = (
-            await session.execute(
+        firm: Any = (
+            await repo.execute(
                 select(Firm.id, Firm.is_active).where(Firm.slug == firm_slug)
             )
         ).one_or_none()
@@ -54,8 +55,8 @@ async def lookup_user_for_login(
             return None
         firm_id: UUID = firm[0]
 
-        user_row = (
-            await session.execute(
+        user_row: Any = (
+            await repo.execute(
                 select(User.id, User.is_active, User.mfa_enabled).where(
                     User.firm_id == firm_id,
                     User.email == verified_email,
@@ -67,7 +68,7 @@ async def lookup_user_for_login(
 
         user_id, is_active, mfa_enabled = user_row
         role_rows = (
-            await session.execute(
+            await repo.execute(
                 select(UserRole.role_name).where(
                     UserRole.firm_id == firm_id,
                     UserRole.user_id == user_id,
@@ -86,15 +87,15 @@ async def lookup_user_for_login(
 
 
 async def lookup_session_by_token(
-    session: AsyncSession,
+    repo: ScopedRepository,
     *,
     token_hash: str,
 ) -> SessionLookupResult | None:
     """Resolve firm_id, user_id, and active roles from an active session token_hash."""
     now = datetime.now(UTC)
     with _preauth_lookup_scope():
-        sess_row = (
-            await session.execute(
+        sess_row: Any = (
+            await repo.execute(
                 select(
                     AuthSession.firm_id,
                     AuthSession.user_id,
@@ -115,7 +116,7 @@ async def lookup_session_by_token(
             return None
 
         role_rows = (
-            await session.execute(
+            await repo.execute(
                 select(UserRole.role_name).where(
                     UserRole.firm_id == firm_id,
                     UserRole.user_id == user_id,

@@ -3,15 +3,14 @@
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from nexgile_api.core.context import get_context
 from nexgile_api.core.errors import TenantContextError
+from nexgile_api.core.repository import ScopedRepository
 from nexgile_api.modules.audit.models import AuditEvent
 
 
 async def record_audit_event(
-    session: AsyncSession,
+    repo: ScopedRepository,
     *,
     action: str,
     target_type: str,
@@ -44,6 +43,6 @@ async def record_audit_event(
         reason=reason,
         request_id=ctx.request_id,
     )
-    session.add(event)
-    await session.flush()
+    repo.add(event)
+    await repo.flush()
     return event

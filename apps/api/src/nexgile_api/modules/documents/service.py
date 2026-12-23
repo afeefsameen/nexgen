@@ -4,18 +4,18 @@ from datetime import date
 from uuid import UUID
 
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from nexgile_api.adapters.storage import StorageAdapter
 from nexgile_api.core.context import get_context
 from nexgile_api.core.errors import NotFoundError, PermissionDeniedError, TenantContextError
+from nexgile_api.core.repository import ScopedRepository
 from nexgile_api.modules.audit.service import record_audit_event
 from nexgile_api.modules.documents.models import DocumentObject, DocumentVersion
 from nexgile_api.modules.households.models import HouseholdMembership
 from nexgile_api.modules.plans.models import PlanSponsorRole
 
 
-async def _assert_document_access(session: AsyncSession, doc: DocumentObject) -> None:
+async def _assert_document_access(repo: ScopedRepository, doc: DocumentObject) -> None:
     ctx = get_context()
     if ctx.firm_id is None or ctx.user_id is None:
         raise TenantContextError("firm_id and user_id context required")
@@ -31,7 +31,7 @@ async def _assert_document_access(session: AsyncSession, doc: DocumentObject) ->
 
     if doc.household_id is not None:
         hm = (
-            await session.execute(
+            await repo.execute(
                 select(HouseholdMembership).where(
                     HouseholdMembership.firm_id == ctx.firm_id,
                     HouseholdMembership.household_id == doc.household_id,
@@ -44,7 +44,7 @@ async def _assert_document_access(session: AsyncSession, doc: DocumentObject) ->
 
     if doc.plan_id is not None:
         psr = (
-            await session.execute(
+            await repo.execute(
                 select(PlanSponsorRole).where(
                     PlanSponsorRole.firm_id == ctx.firm_id,
                     PlanSponsorRole.plan_id == doc.plan_id,
@@ -59,7 +59,7 @@ async def _assert_document_access(session: AsyncSession, doc: DocumentObject) ->
 
 
 async def create_document_with_version(
-    session: AsyncSession,
+    repo: ScopedRepository,
     storage: StorageAdapter,
     *,
     title: str,
@@ -85,8 +85,8 @@ async def create_document_with_version(
         retention_until=retention_until,
         created_by=ctx.user_id,
     )
-    session.add(doc)
-    await session.flush()
+    repo.add(doc)
+    await repo.flush()
 
     stored = storage.put_bytes(
         firm_id=ctx.firm_id,
@@ -106,11 +106,11 @@ async def create_document_with_version(
         size_bytes=stored.size_bytes,
         uploaded_by=ctx.user_id,
     )
-    session.add(ver)
-    await session.flush()
+    repo.add(ver)
+    await repo.flush()
 
     await record_audit_event(
-        session,
+        repo,
         action="document.uploaded",
         target_type="document_object",
         target_id=doc.id,
@@ -122,7 +122,7 @@ async def create_document_with_version(
 
 
 async def add_document_version(
-    session: AsyncSession,
+    repo: ScopedRepository,
     storage: StorageAdapter,
     *,
     document_id: UUID,
@@ -136,7 +136,7 @@ async def add_document_version(
         raise TenantContextError("firm_id and user_id context required")
 
     doc = (
-        await session.execute(
+        await repo.execute(
             select(DocumentObject).where(
                 DocumentObject.firm_id == ctx.firm_id,
                 DocumentObject.id == document_id,
@@ -146,10 +146,10 @@ async def add_document_version(
     if doc is None:
         raise NotFoundError("Document not found")
 
-    await _assert_document_access(session, doc)
+    await _assert_document_access(repo, doc)
 
     max_ver = (
-        await session.execute(
+        await repo.execute(
             select(func.coalesce(func.max(DocumentVersion.version_number), 0)).where(
                 DocumentVersion.firm_id == ctx.firm_id,
                 DocumentVersion.document_id == doc.id,
@@ -176,13 +176,13 @@ async def add_document_version(
         size_bytes=stored.size_bytes,
         uploaded_by=ctx.user_id,
     )
-    session.add(ver)
-    await session.flush()
+    repo.add(ver)
+    await repo.flush()
     return ver
 
 
 async def download_document_version(
-    session: AsyncSession,
+    repo: ScopedRepository,
     storage: StorageAdapter,
     *,
     document_id: UUID,
@@ -194,7 +194,7 @@ async def download_document_version(
         raise TenantContextError("firm_id and user_id context required")
 
     doc = (
-        await session.execute(
+        await repo.execute(
             select(DocumentObject).where(
                 DocumentObject.firm_id == ctx.firm_id,
                 DocumentObject.id == document_id,
@@ -204,10 +204,10 @@ async def download_document_version(
     if doc is None:
         raise NotFoundError("Document not found")
 
-    await _assert_document_access(session, doc)
+    await _assert_document_access(repo, doc)
 
     ver = (
-        await session.execute(
+        await repo.execute(
             select(DocumentVersion).where(
                 DocumentVersion.firm_id == ctx.firm_id,
                 DocumentVersion.document_id == doc.id,
